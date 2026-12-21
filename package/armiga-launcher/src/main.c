@@ -422,7 +422,7 @@ typedef struct {
     int dim_percent;
     int brightness_pct;
     int volume_pct;
-    int refresh_120hz;
+    int refresh_hz;
     int bt_enabled;
     int wifi_enabled;
     int samba_enabled;
@@ -434,7 +434,7 @@ static AppConfigCache g_cfg = {
     .perf_profile = 1, .ssh_enabled = 1,
     .dim_timeout_sec = 0, .dim_percent = 20,
     .brightness_pct = 80, .volume_pct = 80,
-    .refresh_120hz = 0, .bt_enabled = 1, .wifi_enabled = 1,
+    .refresh_hz = 0, .bt_enabled = 1, .wifi_enabled = 1,
     .samba_enabled = 1, .theme_index = 0, .click_sound_enabled = 1,
 };
 
@@ -459,7 +459,8 @@ static void config_load(void)
             else if (!strcmp(key, "DIM_PERCENT")) g_cfg.dim_percent = atoi(val);
             else if (!strcmp(key, "BRIGHTNESS_PCT")) g_cfg.brightness_pct = atoi(val);
             else if (!strcmp(key, "VOLUME_PCT")) g_cfg.volume_pct = atoi(val);
-            else if (!strcmp(key, "REFRESH_120HZ")) g_cfg.refresh_120hz = atoi(val);
+            else if (!strcmp(key, "REFRESH_HZ")) g_cfg.refresh_hz = atoi(val);
+            else if (!strcmp(key, "REFRESH_120HZ")) { if (!g_cfg.refresh_hz && atoi(val)) g_cfg.refresh_hz = 120; }
             else if (!strcmp(key, "BT_ENABLED")) g_cfg.bt_enabled = atoi(val);
             else if (!strcmp(key, "WIFI_ENABLED")) g_cfg.wifi_enabled = atoi(val);
             else if (!strcmp(key, "SAMBA_ENABLED")) g_cfg.samba_enabled = atoi(val);
@@ -475,7 +476,7 @@ static void config_load(void)
     if (g_cfg.brightness_pct > 100) g_cfg.brightness_pct = 100;
     if (g_cfg.volume_pct < 0) g_cfg.volume_pct = 0;
     if (g_cfg.volume_pct > 100) g_cfg.volume_pct = 100;
-    g_cfg.refresh_120hz = g_cfg.refresh_120hz ? 1 : 0;
+    if (g_cfg.refresh_hz != 50 && g_cfg.refresh_hz != 100 && g_cfg.refresh_hz != 120) g_cfg.refresh_hz = 60;
     g_cfg.bt_enabled = g_cfg.bt_enabled ? 1 : 0;
     g_cfg.wifi_enabled = g_cfg.wifi_enabled ? 1 : 0;
     g_cfg.samba_enabled = g_cfg.samba_enabled ? 1 : 0;
@@ -1535,18 +1536,21 @@ static void write_volume_pct(int pct)
     int unused_result = system(cmd);
     (void)unused_result;
 }
-/* Lee REFRESH_120HZ de armiga.cfg. Default: desactivado (0, = 60Hz). */
-static int read_refresh_120hz(void)
+/* Lee REFRESH_HZ de armiga.cfg. Default: 60. */
+static int read_refresh_hz(void)
 {
-    return g_cfg.refresh_120hz;
+    return g_cfg.refresh_hz ? g_cfg.refresh_hz : 60;
 }
-/* Guarda REFRESH_120HZ en armiga.cfg, preservando otras claves,
- * mismo patron que save_ssh_enabled. */
-static void save_refresh_120hz(int enabled)
+
+/* Guarda REFRESH_HZ en armiga.cfg, preservando otras claves. */
+static void save_refresh_hz(int hz)
 {
-    config_set_kv("REFRESH_120HZ", enabled ? "1" : "0");
-    g_cfg.refresh_120hz = enabled ? 1 : 0;
+    char val[8];
+    snprintf(val, sizeof(val), "%d", hz);
+    config_set_kv("REFRESH_HZ", val);
+    g_cfg.refresh_hz = hz;
 }
+
 /* Guarda SSH_ENABLED en armiga.cfg. */
 static void save_ssh_enabled(int enabled)
 {
@@ -1554,19 +1558,40 @@ static void save_ssh_enabled(int enabled)
     g_cfg.ssh_enabled = enabled ? 1 : 0;
 }
 /* Aplica el estado SSH en caliente, sin reiniciar. */
-static void apply_refresh_120hz(SDL_Window *win, int enabled)
+/* Aplica el modo de pantalla mas cercano a hz y devuelve el aplicado. */
+static int apply_refresh_hz(SDL_Window *win, int hz)
 {
     SDL_DisplayID disp = SDL_GetDisplayForWindow(win);
-    int num_modes = 0;
+    int num_modes = 0, best = -1, best_diff = 0, applied = hz;
     SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(disp, &num_modes);
     for (int i = 0; i < num_modes; i++) {
-        bool is_120 = modes[i]->refresh_rate > 100.0f;
-        if ((enabled && is_120) || (!enabled && !is_120)) {
-            SDL_SetWindowFullscreenMode(win, modes[i]);
-            break;
+        int rate = (int)(modes[i]->refresh_rate + 0.5f);
+        int diff = rate > hz ? rate - hz : hz - rate;
+        if (best < 0 || diff < best_diff) {
+            best = i;
+            best_diff = diff;
+            applied = rate;
         }
     }
+    if (best >= 0)
+        SDL_SetWindowFullscreenMode(win, modes[best]);
     SDL_free(modes);
+    return applied;
+}
+
+/* Siguiente frecuencia que ofrece el panel (vuelve a la menor). */
+static int next_refresh_hz(SDL_Window *win, int cur)
+{
+    SDL_DisplayID disp = SDL_GetDisplayForWindow(win);
+    int num_modes = 0, next = 0, lowest = 0;
+    SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(disp, &num_modes);
+    for (int i = 0; i < num_modes; i++) {
+        int rate = (int)(modes[i]->refresh_rate + 0.5f);
+        if (!lowest || rate < lowest) lowest = rate;
+        if (rate > cur && (!next || rate < next)) next = rate;
+    }
+    SDL_free(modes);
+    return next ? next : (lowest ? lowest : cur);
 }
 static void apply_ssh_enabled(int enabled)
 {
@@ -4863,7 +4888,7 @@ int main(void)
     SDL_Window *win = SDL_CreateWindow("armiga",
         SCREEN_W, SCREEN_H, SDL_WINDOW_FULLSCREEN);
     if (!win) { TTF_Quit(); SDL_Quit(); return 1; }
-    apply_refresh_120hz(win, read_refresh_120hz());
+    g_cfg.refresh_hz = apply_refresh_hz(win, read_refresh_hz());
 
     SDL_Renderer *ren = SDL_CreateRenderer(win, NULL);
     if (!ren) { SDL_DestroyWindow(win); TTF_Quit(); SDL_Quit(); return 1; }
@@ -5115,7 +5140,7 @@ int main(void)
     apply_perf_profile(perf_selected);
     int dim_max_brightness = read_max_brightness();
     int ssh_enabled = g_cfg.ssh_enabled; /* aplicado ya por S51ssh-toggle en boot, solo reflejar estado en UI */
-    int refresh_120hz = read_refresh_120hz(); /* aplicado ya al crear la ventana, solo reflejar estado en UI */
+    int refresh_hz = read_refresh_hz(); /* aplicado ya al crear la ventana, solo reflejar estado en UI */
     int samba_enabled = read_samba_enabled(); /* aplicado ya por S92samba-toggle en boot, solo reflejar estado en UI */
     int bt_enabled = read_bt_enabled(); /* aplicado ya por S41bluetooth-toggle en boot, solo reflejar estado en UI */
     int wifi_enabled = read_wifi_enabled(); /* aplicado ya por S41wifi-toggle en boot, solo reflejar estado en UI */
@@ -5562,10 +5587,9 @@ int main(void)
                             state = STATE_BLUETOOTH_CONFIG;
                             break;
                         case 10:
-                            refresh_120hz = !refresh_120hz;
-                            save_refresh_120hz(refresh_120hz);
-                            apply_refresh_120hz(win, refresh_120hz);
-                            set_retroarch_refresh_rate(refresh_120hz ? 120 : 60);
+                            refresh_hz = apply_refresh_hz(win, next_refresh_hz(win, refresh_hz));
+                            save_refresh_hz(refresh_hz);
+                            set_retroarch_refresh_rate(refresh_hz);
                             break;
                         case 11:
                             confirm_target = SETTINGS_ACTION_FACTORY_RESET;
@@ -7289,9 +7313,9 @@ int main(void)
                              SETTINGS_MENU_ITEMS[i][current_lang],
                              samba_enabled ? tr("Activado", "Enabled") : tr("Desactivado", "Disabled"));
                 } else if (i == 10) {
-                    snprintf(item_label, sizeof(item_label), "%s: %s",
+                    snprintf(item_label, sizeof(item_label), "%s: %dHz",
                              SETTINGS_MENU_ITEMS[i][current_lang],
-                             refresh_120hz ? "120Hz" : "60Hz");
+                             refresh_hz);
                 } else {
                     safe_copy(item_label, SETTINGS_MENU_ITEMS[i][current_lang], sizeof(item_label));
                 }
@@ -9050,7 +9074,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             SI_ROW(SI_RX, y, SI_RX + SI_CW_R, "RAM",           "1 GB LPDDR4");         y += SI_ROW_H;
             SI_ROW(SI_RX, y, SI_RX + SI_CW_R, tr("Almacenamiento", "Storage"),"microSD");              y += SI_ROW_H;
             char sysinfo_resolution[24];
-            snprintf(sysinfo_resolution, sizeof(sysinfo_resolution), "640x480 @ %dHz", refresh_120hz ? 120 : 60);
+            snprintf(sysinfo_resolution, sizeof(sysinfo_resolution), "640x480 @ %dHz", refresh_hz);
             SI_ROW(SI_RX, y, SI_RX + SI_CW_R, tr("Resolución", "Resolution"),    sysinfo_resolution);
             }
 
