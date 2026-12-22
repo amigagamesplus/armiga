@@ -33,7 +33,7 @@ ARMIGA is a minimal Linux distribution based on **Buildroot** for the **Anbernic
 | GPU             | Mali-G31 MP2 (Panfrost)                         |
 | RAM             | 1 GB LPDDR4                                     |
 | WiFi/BT         | RTL8821CS (SDIO)                                |
-| Display         | 640×480                                         |
+| Display         | 640×480, 50/60/100/120 Hz (RG40XX H)            |
 | Storage         | MicroSD (mmcblk0)                               |
 
 ## Current status
