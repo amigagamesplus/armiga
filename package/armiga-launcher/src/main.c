@@ -5138,7 +5138,8 @@ int main(void)
     int calib_row = 0;
     if (gamma_off != 0) panel_gamma_apply(gamma_off);
     /* Un cambio de modo reinicia el panel y borra la gamma: reaplicarla despues. */
-    Uint64 gamma_reapply_at = gamma_off != 0 ? SDL_GetTicks() + 1000 : 0;
+    Uint64 gamma_reapply_until = gamma_off != 0 ? SDL_GetTicks() + 1500 : 0;
+    Uint64 gamma_reapply_next = 0;
     apply_perf_profile(perf_selected);
     int dim_max_brightness = read_max_brightness();
     int ssh_enabled = g_cfg.ssh_enabled; /* aplicado ya por S51ssh-toggle en boot, solo reflejar estado en UI */
@@ -5300,9 +5301,14 @@ int main(void)
     float item_h  = 34.0f;
 
     while (running) {
-        if (gamma_reapply_at && SDL_GetTicks() >= gamma_reapply_at) {
-            gamma_reapply_at = 0;
-            if (gamma_off != 0) panel_gamma_apply(gamma_off);
+        if (gamma_reapply_until) {
+            Uint64 gt = SDL_GetTicks();
+            if (gt >= gamma_reapply_until) {
+                gamma_reapply_until = 0;
+            } else if (gt >= gamma_reapply_next) {
+                gamma_reapply_next = gt + 100;
+                if (gamma_off != 0) panel_gamma_apply(gamma_off);
+            }
         }
         /* Resincroniza las variables "maestras" de color con g_theme cada
          * frame: se declararon una sola vez arriba (antes del bucle), asi
@@ -5594,7 +5600,8 @@ int main(void)
                             break;
                         case 10:
                             refresh_hz = apply_refresh_hz(win, next_refresh_hz(win, refresh_hz));
-                            gamma_reapply_at = SDL_GetTicks() + 1000;
+                            gamma_reapply_until = SDL_GetTicks() + 1500;
+                            gamma_reapply_next = 0;
                             save_refresh_hz(refresh_hz);
                             set_retroarch_refresh_rate(refresh_hz);
                             break;
