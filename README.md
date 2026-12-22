@@ -55,8 +55,8 @@ ARMIGA is a minimal Linux distribution based on **Buildroot** for the **Anbernic
 - ✅ RetroArch 1.22.2-nightly (2242d04) + PUAE 2021 core (`puae2021_libretro.so`, 2.6.1 7cb57ad)
 - ✅ OTA update system (GitHub Releases → download → SHA256 verification → flash inactive slot; the boot package that rides with the rootfs then aligns kernel, DTBs and U-Boot on first boot, all async without blocking the UI)
 - ✅ Automatic A/B rollback on boot failure (attempt counter + slot reversion)
-- ✅ Settings menu: wireless network, backup (create/restore/delete), analog stick RGB LEDs, timezone, screensaver, screen calibration (brightness and gamma), performance profiles (maximum/balanced/power saving), SSH, factory reset
-- ✅ Redesigned interface (rounded cards and capsules, monochrome Tabler Icons iconography, selectable color themes)
+- ✅ Settings menu: wireless network, Bluetooth, refresh rate, backup (create/restore/delete), analog stick RGB LEDs, timezone, screensaver, screen calibration (brightness and gamma), performance profiles (maximum/balanced/power saving), SSH, factory reset
+- ✅ Redesigned interface (rounded cards and capsules, monochrome Tabler Icons iconography, 12 selectable color themes that the launcher logo follows too)
 - ✅ Developer mode (terminal, btop, CPU temperature graph + throttling detection) accessible with `SELECT+START+L1` combo
 - ✅ ARexx scripts: kickstart checker (MD5 verification, color-coded pass/fail), disk/partition integrity check with verdict (OK/WARNING/CRITICAL); script output view supports line wrapping (no truncation) and continuous D-pad/stick hold-to-scroll
 - ✅ Global brightness shortcut (`MODE+DPAD`), USB-C charging indicator, real-time telemetry dashboard (CPU temp/load, RAM), reactive RGB LEDs (screen dimming, low battery — blinks red at 25% LED intensity when battery reaches 15%), UI navigation click sound (toggleable)
@@ -65,10 +65,11 @@ ARMIGA is a minimal Linux distribution based on **Buildroot** for the **Anbernic
 - ✅ Optional Samba share of `amiga_data` (`\\armiga`) — see `USER-GUIDE.md`
 - ✅ **Screenshots gallery** for RetroArch captures (taken in game with `MODE+L1`): browse, full screen view and delete
 - ✅ **System Diagnostics** screen (hardware, emulation engine versions, connectivity) with a diagnostic report
-- ✅ 12 selectable color themes in Settings; the launcher logo and interface follow the selected theme
 - ✅ Optional haptic feedback (vibration when going back and on power off) and click sound, toggled with `MODE+A`
 - ✅ Boot splash with progress bar; change the image by replacing `splash.png`
 - ✅ **Screen Calibration** (Settings): brightness plus a panel gamma adjustment (RG40XX H only), with a built-in test chart
+- ✅ **Refresh Rate** (Settings): 50, 60, 100 and 120 Hz on RG40XX H; choose 50 Hz for PAL games and 60 Hz for NTSC games (manual switch)
+- ✅ Suspend and resume with the power button
 
 ### Partitions (MBR, never GPT) — A/B scheme
 
