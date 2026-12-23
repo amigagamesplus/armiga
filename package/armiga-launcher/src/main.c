@@ -5231,7 +5231,6 @@ int main(void)
     char dash_ram[32]          = "--";
     Uint64 last_menu_refresh   = 0;
     Uint64 last_cpu_temp_sample = 0;
-    int sysinfo_page = 0; /* 0 = Sistema/Metricas/Volumenes, 1 = Specs/Software/Red */
     char sysinfo_temp[16]      = "--";
     char sysinfo_cpu_usage[8]  = "--";
     int  sysinfo_cpu_pct       = 0;
@@ -6458,12 +6457,6 @@ int main(void)
                         diag_msg_until = SDL_GetTicks() + 4000;
                     }
                 }
-                if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
-                    ev.jbutton.button == BTN_SDL_L1)
-                    sysinfo_page = (sysinfo_page + 1) % 2;
-                if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
-                    ev.jbutton.button == BTN_SDL_R1)
-                    sysinfo_page = (sysinfo_page + 1) % 2;
             }
             else if (state == STATE_UPDATE) {
                 if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
@@ -8960,169 +8953,132 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             }
 
         } else if (state == STATE_SYSINFO) {
-            /* ── Layout: cuadrícula 2 columnas × 3 bloques ──────────────────
-             *  Pantalla: 640×480, margen 20px, separador vertical en x=330
-             *  Bloques apilados verticalmente: header(44) + 3×bloques(~128) + footer(42)
-             *  Col izq: x=20..330  Col der: x=348..620
-             *  Cada bloque: título(14) + guiones(10) + N filas×(label+valor, 18px)
-             */
-            SDL_Color c_red = g_theme.alert;
+            /* Una sola pagina: 3 secciones, filas de 19 px. */
             SDL_Color c_row_bg = g_theme.row_bg;
             SDL_Color c_si_title = c_selbg;
             int si_row_idx = 0;
+            const float SI_W = 418.0f;
+            const float SI_X = (SCREEN_W - SI_W) / 2.0f;
+            const float SI_R = SI_X + SI_W;
+            const float SI_ROW_H = 19.0f;
 
-            /* Constantes de layout sysinfo: 1 columna ancha, 3 bloques por pagina */
-            const float SI_CW_L  = 420.0f;  /* ancho de fila (label...valor) */
-            const float SI_CW_R  = 420.0f;
-            const float SI_MX    = (SCREEN_W - SI_CW_L) / 2.0f;   /* centrado horizontal */
-            const float SI_RX    = SI_MX;
-            const float SI_ROW_H = 19.0f;   /* altura de fila label+valor */
-            const float SI_BLK_H = 130.0f;  /* altura de cada bloque, 3 bloques por pagina */
-            const float SI_Y0    = 54.0f;   /* Y inicio primer bloque */
-            const float SI_SEP_H1 = SI_Y0 + SI_BLK_H;
-            const float SI_SEP_H2 = SI_Y0 + SI_BLK_H * 2;
-
-            /* Título y separador superior: siempre en el margen fijo, no en SI_MX centrado */
             draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, 20.0f, 25.0f, 2, tr("Diagnóstico del sistema", "System Diagnostics"));
 
-            /* Indicador de pagina: encima del footer, alineado a la derecha */
-            {
-                char page_ind[16];
-                snprintf(page_ind, sizeof(page_ind), "%d/2", sysinfo_page + 1);
-                draw_text_right(ren, f_ftr, page_ind, c_dkgreen, SCREEN_W - 20.0f, 418.0f);
-            }
-
-/* Macro auxiliar: título de bloque */
-#define SI_BLOCK_TITLE(xpos, ypos, title) do { \
-    draw_text(ren, f_ftr, title, c_si_title, (xpos), (ypos)); \
+#define SI_SECTION(ytitle, title) do { \
+    draw_text(ren, f_ftr, (title), c_si_title, SI_X, (ytitle)); \
+    draw_line(ren, SI_X, (ytitle) + 17.0f, SI_R, (ytitle) + 17.0f, c_row_bg); \
+    si_row_idx = 0; \
 } while(0)
 
-/* Macro fila: fondo alterno (zebra) + etiqueta + valor alineado a col_right */
-#define SI_ROW(xpos, ypos, col_right, lbl, val) do { \
-    float _row_top = (ypos) - 2.0f; \
-    if (si_row_idx % 2 == 0) \
-        draw_rounded_rect_filled(ren, (xpos) - 10.0f, _row_top, (col_right) - (xpos) + 20.0f, SI_ROW_H, SI_ROW_H / 2.0f, c_row_bg); \
-    si_row_idx++; \
-    { int _th = 0, _tw0 = 0; TTF_GetStringSize(f_ftr, (lbl), 0, &_tw0, &_th); \
-      float _text_y = _row_top + (SI_ROW_H - (float)_th) / 2.0f + 1.0f; \
-      draw_text(ren, f_ftr,  (lbl), c_gray,  (xpos),       _text_y); \
-      draw_text_right(ren, f_ftr, (val), c_white, (col_right), _text_y); } \
-} while(0)
-
-/* Macro fila con barra: etiqueta, barra, valor */
-#define SI_ROW_BAR(xpos, ypos, col_right, lbl, val, pct) do { \
-    float _row_top = (ypos) - 2.0f; \
-    if (si_row_idx % 2 == 0) \
-        draw_rounded_rect_filled(ren, (xpos) - 10.0f, _row_top, (col_right) - (xpos) + 20.0f, SI_ROW_H, SI_ROW_H / 2.0f, c_row_bg); \
-    si_row_idx++; \
-    { int _fw = 0, _fh = 0; \
-      TTF_GetStringSize(f_ftr, (val), 0, &_fw, &_fh); \
-      float _text_y = _row_top + (SI_ROW_H - (float)_fh) / 2.0f + 1.0f; \
-      draw_text(ren, f_ftr, (lbl), c_gray, (xpos), _text_y); \
-      draw_text(ren, f_ftr, (val), c_white, (col_right) - (float)_fw, _text_y); \
-      float _bw = 60.0f; \
-      float _bh = 6.0f; \
-      float _bar_right = (col_right) - (float)_fw - 10.0f; \
-      float _bar_y = _text_y + ((float)_fh - _bh) / 2.0f; \
-      SDL_Color _c_bar_bg = g_theme.row_bg; \
-      SDL_Color _c_bar_fill = c_selbg; \
-      draw_bar_rounded(ren, _bar_right - _bw, _bar_y, _bw, _bh, (pct) / 100.0f, _c_bar_bg, _c_bar_fill); \
+/* Fila: zebra, etiqueta, valor a la derecha, barra opcional (pct >= 0) y
+ * sufijo opcional en color de acento. */
+#define SI_ROW(ypos, lbl, val, pct, hi) do { \
+    float _top = (ypos); \
+    int _shade = (si_row_idx++ % 2 == 0); \
+    int _tw = 0, _th = 0, _hw = 0, _hh = 0; \
+    if (_shade) \
+        draw_rounded_rect_filled(ren, SI_X - 10.0f, _top, SI_W + 20.0f, SI_ROW_H, SI_ROW_H / 2.0f, c_row_bg); \
+    TTF_GetStringSize(f_ftr, (val), 0, &_tw, &_th); \
+    float _ty = _top + (SI_ROW_H - (float)_th) / 2.0f + 1.0f; \
+    if ((hi)[0]) { \
+        TTF_GetStringSize(f_ftr, (hi), 0, &_hw, &_hh); \
+        draw_text_right(ren, f_ftr, (hi), c_selbg, SI_R, _ty); \
     } \
+    draw_text(ren, f_ftr, (lbl), c_gray, SI_X, _ty); \
+    draw_text_right(ren, f_ftr, (val), c_white, SI_R - (float)_hw, _ty); \
+    if ((pct) >= 0) \
+        draw_bar_rounded(ren, SI_R - (float)_hw - (float)_tw - 70.0f, _ty + ((float)_th - 6.0f) / 2.0f, 60.0f, 6.0f, (pct) / 100.0f, _shade ? g_theme.bg : g_theme.row_bg, c_selbg); \
 } while(0)
 
-            float y = SI_Y0 + 2.0f;
-            si_row_idx = 0;
-            if (sysinfo_page == 0) {
-            /* ── BLOQUE 1: SISTEMA ───────────────────────────────────── */
-            SI_BLOCK_TITLE(SI_MX, y, tr("SISTEMA", "SYSTEM"));
-            y += 28.0f;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, tr("Version OS", "OS Version"),       s_version);       y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "Kernel",       s_kernel);        y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, tr("Arquitectura", "Architecture"), "aarch64");       y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, tr("Compilación", "Build"),        sysinfo_build);   y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "Hostname",     "armiga");
-            }
+            char v[128], hi[24], gov[24] = "--", bat[24] = "--";
+            float y;
 
-            /* ── BLOQUE 2: METRICAS ────────────────────────────────────── */
-            if (sysinfo_page == 0) {
-            y = SI_SEP_H1 + 4.0f;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_RX, y, tr("MÉTRICAS", "METRICS"));
-            y += 28.0f;
+            SI_SECTION(80.0f, tr("SISTEMA Y MÉTRICAS", "SYSTEM & METRICS"));
+            y = 106.0f;
+            snprintf(v, sizeof(v), "%s · #%s", s_version, s_build_number);
+            SI_ROW(y, tr("SO / Compilación", "OS / Build"), v, -1, ""); y += SI_ROW_H;
+            SI_ROW(y, "Kernel", s_kernel, -1, ""); y += SI_ROW_H;
             {
-                SI_ROW_BAR(SI_RX, y, SI_RX + SI_CW_R, tr("Carga CPU", "CPU Load"),  sysinfo_cpu_usage, sysinfo_cpu_pct); y += SI_ROW_H;
-                SI_ROW_BAR(SI_RX, y, SI_RX + SI_CW_R, tr("Uso de RAM", "RAM Usage"),  dev_ram,           sysinfo_ram_pct);  y += SI_ROW_H;
-                SI_ROW_BAR(SI_RX, y, SI_RX + SI_CW_R, tr("Temp CPU", "CPU Temp"), sysinfo_temp,      sysinfo_temp_pct); y += SI_ROW_H;
-                SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "Uptime",   dev_uptime);                          y += SI_ROW_H;
-                SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "Load Avg", sysinfo_loadavg);
+                int khz = 0;
+                read_sysfs_int("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", &khz);
+                read_sysfs_str("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", gov, sizeof(gov));
+                snprintf(v, sizeof(v), "Cortex-A53 @ %.2fGHz (%s)", khz > 0 ? khz / 1000000.0f : 1.42f, gov);
             }
-            }
-
-            /* ── BLOQUE 3: VOLUMENES ───────────────────────────── */
-            if (sysinfo_page == 0) {
-            y = SI_SEP_H2 + 4.0f;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_MX, y, tr("VOLÚMENES", "VOLUMES"));
-            y += 28.0f;
+            SI_ROW(y, "CPU", v, -1, ""); y += SI_ROW_H;
             {
-                SI_ROW_BAR(SI_MX, y, SI_MX + SI_CW_L, tr("DH0: (Sistema)", "DH0: (System)"), sysinfo_disk_root, sysinfo_disk_root_pct); y += SI_ROW_H;
-                SI_ROW_BAR(SI_MX, y, SI_MX + SI_CW_L, tr("DH1: (Datos)", "DH1: (Data)"),   sysinfo_disk_data, sysinfo_disk_data_pct); y += SI_ROW_H;
-                SI_ROW(SI_MX, y, SI_MX + SI_CW_L, tr("Espacio disponible", "Free space"), sysinfo_data_free_str);
+                float l1 = 0, l5 = 0, l15 = 0;
+                if (sscanf(sysinfo_loadavg, "%f %f %f", &l1, &l5, &l15) == 3)
+                    snprintf(v, sizeof(v), "%s (%.2f · %.2f · %.2f) · ", sysinfo_cpu_usage, l1, l5, l15);
+                else
+                    snprintf(v, sizeof(v), "%s · ", sysinfo_cpu_usage);
+                if (strcmp(sysinfo_temp, "--") != 0)
+                    snprintf(hi, sizeof(hi), "%.1f °C", atof(sysinfo_temp));
+                else
+                    snprintf(hi, sizeof(hi), "--");
             }
+            SI_ROW(y, tr("Carga / Temp", "Load / Temp"), v, -1, hi); y += SI_ROW_H;
+            {
+                long used = 0, total = 0;
+                if (sscanf(dev_ram, "%ld/%ld", &used, &total) == 2)
+                    snprintf(v, sizeof(v), "%ld / %ld MB (%d%%)", used, total, (int)sysinfo_ram_pct);
+                else
+                    snprintf(v, sizeof(v), "--");
+            }
+            SI_ROW(y, "RAM", v, (int)sysinfo_ram_pct, ""); y += SI_ROW_H;
+            {
+                read_sysfs_str("/sys/class/power_supply/battery/status", bat, sizeof(bat));
+                const char *st = bat;
+                if (!strcmp(bat, "Charging"))         st = tr("Cargando", "Charging");
+                else if (!strcmp(bat, "Discharging")) st = tr("Descargando", "Discharging");
+                else if (!strcmp(bat, "Full"))        st = tr("Completa", "Full");
+                snprintf(v, sizeof(v), "%s · %s", dev_uptime, st);
+            }
+            SI_ROW(y, tr("Encendido / Energía", "Uptime / Power"), v, -1, "");
+
+            SI_SECTION(231.0f, tr("PANTALLA Y EMULACIÓN", "DISPLAY & EMULATION"));
+            y = 257.0f;
+            snprintf(v, sizeof(v), "640x480 @ %dHz (%s)", refresh_hz,
+                     (refresh_hz == 50 || refresh_hz == 100) ? "PAL" : "NTSC");
+            SI_ROW(y, tr("Salida", "Output"), v, -1, ""); y += SI_ROW_H;
+            snprintf(v, sizeof(v), "Mali-G31 · Mesa %s (Panfrost)", s_mesa);
+            SI_ROW(y, tr("Gráficos", "Graphics"), v, -1, ""); y += SI_ROW_H;
+            snprintf(v, sizeof(v), "RetroArch %s", s_retroarch);
+            SI_ROW(y, tr("Interfaz", "Frontend"), v, -1, "");
+
+            SI_SECTION(324.0f, tr("ALMACENAMIENTO Y RED", "STORAGE & NETWORK"));
+            y = 350.0f;
+            SI_ROW(y, tr("DH0: Sistema", "DH0: System"), "SquashFS (RO)", -1, ""); y += SI_ROW_H;
+            {
+                unsigned long long used = 0, total = 0;
+                int data_pct = -1;
+                if (sscanf(sysinfo_disk_data, "%llu/%llu", &used, &total) == 2 && total > 0) {
+                    snprintf(v, sizeof(v), tr("%.1f / %.1f GB libres (microSD)", "%.1f / %.1f GB free (microSD)"),
+                             (total - used) / 1024.0, total / 1024.0);
+                    data_pct = (int)(100 * used / total);
+                } else {
+                    snprintf(v, sizeof(v), "--");
+                }
+                SI_ROW(y, tr("DH1: Datos", "DH1: Data"), v, data_pct, ""); y += SI_ROW_H;
+            }
+            {
+                int dbm = 0, sig = -1;
+                if (!status_wifi_up)
+                    snprintf(v, sizeof(v), "%s", tr("Desconectado", "Disconnected"));
+                else if (sscanf(sysinfo_wifi_sig, "%d", &dbm) == 1) {
+                    snprintf(v, sizeof(v), "%s · %s (%d dBm)", tr("Conectado", "Connected"), dev_ip, dbm);
+                    sig = (int)sysinfo_wifi_pct;
+                } else
+                    snprintf(v, sizeof(v), "%s · %s", tr("Conectado", "Connected"), dev_ip);
+                SI_ROW(y, "Wi-Fi / SSH", v, sig, "");
             }
 
-            /* ── BLOQUE 1: ESPECIFICACIONES ──────────────────────────────── */
-            if (sysinfo_page == 1) {
-            y = SI_Y0 + 2.0f;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_RX, y, tr("ESPECIFICACIONES", "SPECIFICATIONS"));
-            y += 28.0f;
-            char sysinfo_cpu[32];
-            int sysinfo_cpu_freq = 0;
-            read_sysfs_int("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", &sysinfo_cpu_freq);
-            snprintf(sysinfo_cpu, sizeof(sysinfo_cpu), "Cortex-A53 @%.2fGHz",
-                     sysinfo_cpu_freq > 0 ? sysinfo_cpu_freq / 1000000.0f : 1.42f);
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, "CPU",           sysinfo_cpu); y += SI_ROW_H;
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, "GPU",           "Mali-G31 (Panfrost)"); y += SI_ROW_H;
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, "RAM",           "1 GB LPDDR4");         y += SI_ROW_H;
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, tr("Almacenamiento", "Storage"),"microSD");              y += SI_ROW_H;
-            char sysinfo_resolution[24];
-            snprintf(sysinfo_resolution, sizeof(sysinfo_resolution), "640x480 @ %dHz", refresh_hz);
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, tr("Resolución", "Resolution"),    sysinfo_resolution);
-            }
-
-            /* ── BLOQUE 3 IZQ: SOFTWARE ──────────────────────────────────── */
-            if (sysinfo_page == 1) {
-            y = SI_SEP_H1 + 4.0f;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_MX, y, tr("MOTOR DE EMULACIÓN", "EMULATION ENGINE"));
-            y += 28.0f;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "RetroArch", s_retroarch); y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "Mesa",      s_mesa);      y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "SDL3",      s_sdl3);      y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "puae2021_libretro.so", s_puae_core); y += SI_ROW_H;
-            }
-
-            /* ── BLOQUE 3 DER: RED ───────────────────────────────────────── */
-            if (sysinfo_page == 1) {
-            y = SI_SEP_H2 + 4.0f - SI_ROW_H;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_RX, y, tr("CONECTIVIDAD", "CONNECTIVITY"));
-            y += 28.0f;
-            SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "IP",          dev_ip);          y += SI_ROW_H;
-            SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "WiFi",        status_wifi_up ? tr("Conectado", "Connected") : tr("Desconectado", "Disconnected")); y += SI_ROW_H;
-            SI_ROW_BAR(SI_RX, y, SI_RX + SI_CW_R, tr("Intensidad", "Signal"),  sysinfo_wifi_sig, sysinfo_wifi_pct >= 0 ? sysinfo_wifi_pct : 0); y += SI_ROW_H;
-            SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "MAC",         sysinfo_mac);
-            }
-
-#undef SI_BLOCK_TITLE
+#undef SI_SECTION
 #undef SI_ROW
-#undef SI_ROW_BAR
 
             /* Barra inferior */
             draw_line(ren, mx, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
-            draw_footer(ren, f_ftr, tr("[B] Informe  [A] Volver  [L1/R1] Pagina", "[B] Report  [A] Back  [L1/R1] Page"), s_version);
+            draw_footer(ren, f_ftr, tr("[B] Informe  [A] Volver", "[B] Export Report  [A] Back"), s_version);
         } else if (state == STATE_UPDATE) {
             const float UX = 20.0f;
             draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
