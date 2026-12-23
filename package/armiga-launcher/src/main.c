@@ -3923,7 +3923,7 @@ static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
                             const char *time_str, bool wifi_up, int battery, bool bt_up,
                             bool update_available,
                             SDL_Texture *wifi_icon_tex, SDL_Texture *battery_icon_tex,
-                            SDL_Texture *bt_icon_tex, SDL_Texture *ssh_icon_tex,
+                            SDL_Texture *bt_icon_tex,
                             SDL_Texture *update_icon_tex)
 {
     SDL_Color c_cream     = g_theme.text_light;
@@ -3956,9 +3956,8 @@ static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
     {
         int hh = 0, mm = 0;
         sscanf(time_str, "%d:%d", &hh, &mm);
-        const char *ampm = (hh < 12) ? "am" : "pm";
         char time_display[24];
-        snprintf(time_display, sizeof(time_display), "%02d:%02d %s", hh, mm, ampm);
+        snprintf(time_display, sizeof(time_display), "%02d:%02d", hh, mm);
 
         char batt_buf[12];
         SDL_Color batt_fg = c_cream;
@@ -3993,10 +3992,10 @@ static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
 
         {
             /* Capsula exterior: abarca iconos + capsula interior de hora y bateria */
-            float icons_span = (gap + 3.0f) + bare_icon_sz + gap + bare_icon_sz + gap
-                               + bare_icon_sz + (gap + 4.0f) + bare_icon_sz;
+            float icons_span = (gap + 3.0f) + bare_icon_sz + gap + bare_icon_sz
+                               + (gap + 4.0f) + bare_icon_sz;
             float cap_h = pill_h + 8.0f;
-            float cap_x = pill_x - icons_span - 5.0f;
+            float cap_x = pill_x - icons_span - 12.0f;
             float cap_w = (pill_x + pill_w + 4.0f) - cap_x;
             draw_rounded_rect_filled(ren, cap_x, y - cap_h / 2.0f, cap_w, cap_h, cap_h / 2.0f, c_capsule);
         }
@@ -4033,16 +4032,6 @@ static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
         SDL_SetTextureColorMod(bt_icon_tex, bt_fg.r, bt_fg.g, bt_fg.b);
         SDL_FRect icon_dst = {right - bare_icon_sz, y - bare_icon_sz / 2.0f, bare_icon_sz, bare_icon_sz};
         SDL_RenderTexture(ren, bt_icon_tex, NULL, &icon_dst);
-        right -= bare_icon_sz;
-    }
-    right -= gap;
-
-    int ssh_on = g_cfg.ssh_enabled;
-    SDL_Color ssh_fg = ssh_on ? c_lime : c_dim_fg;
-    if (ssh_icon_tex) {
-        SDL_SetTextureColorMod(ssh_icon_tex, ssh_fg.r, ssh_fg.g, ssh_fg.b);
-        SDL_FRect icon_dst = {right - bare_icon_sz, y - bare_icon_sz / 2.0f, bare_icon_sz, bare_icon_sz};
-        SDL_RenderTexture(ren, ssh_icon_tex, NULL, &icon_dst);
         right -= bare_icon_sz;
     }
     right -= gap + 4.0f;
@@ -4952,8 +4941,6 @@ int main(void)
     if (wifi_icon_tex) SDL_SetTextureScaleMode(wifi_icon_tex, SDL_SCALEMODE_LINEAR);
     SDL_Texture *bt_icon_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/bluetooth.png");
     if (bt_icon_tex) SDL_SetTextureScaleMode(bt_icon_tex, SDL_SCALEMODE_LINEAR);
-    SDL_Texture *ssh_icon_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/ssh-terminal.png");
-    if (ssh_icon_tex) SDL_SetTextureScaleMode(ssh_icon_tex, SDL_SCALEMODE_LINEAR);
     /* 5 niveles de icono de bateria (Tabler battery/-1/-2/-3/-4), elegidos
      * dinamicamente segun el porcentaje real en vez de un icono fijo. */
     SDL_Texture *battery_icon_levels[5];
@@ -7067,7 +7054,7 @@ int main(void)
         }
 
 
-        draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+        draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
 
         /* Menú */
         {
@@ -7291,7 +7278,7 @@ int main(void)
         }
 
         } else if (state == STATE_SETTINGS || (state == STATE_CONFIRM && confirm_return_state == STATE_SETTINGS)) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 2, tr("Configuración", "Settings"));
 
             float settings_y0 = 64.0f;
@@ -7523,7 +7510,7 @@ int main(void)
             }
 
         } else if (state == STATE_BRIGHTNESS_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Calibrado de pantalla", "Screen Calibration"));
 
             {
@@ -7595,7 +7582,7 @@ int main(void)
                        "[<>] Adjust  [X] Reset  [B] Apply  [A] Back"), s_version);
 
         } else if (state == STATE_PERF_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Rendimiento", "Performance"));
             struct { const char *title[2]; const char *desc[2]; SDL_Texture *icon; } perf_opts[3] = {
                 {{"Rendimiento máximo", "Maximum performance"},
@@ -7672,7 +7659,7 @@ int main(void)
                 tr("[DPAD] Elegir  [B] Aplicar  [A] Volver", "[DPAD] Choose  [B] Apply  [A] Back"), s_version);
 
         } else if (state == STATE_THEME_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Tema", "Theme"));
             float theme_item_h = 40.0f;
             float theme_y0 = 64.0f;
@@ -7728,7 +7715,7 @@ int main(void)
                 games_pt_idx = -1;
                 cover_reset();
             }
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 2, tr("Catálogo Amiga", "Amiga Catalog"));
             const float g_item_h = 35.0f, g_y0 = 64.0f;
             const float g_lx = mx - 10.0f, g_list_w = 286.0f;
@@ -7951,7 +7938,7 @@ int main(void)
         } else if (state == STATE_BLUETOOTH_CONFIG) {
             SDL_Color c_bt_card    = c_selbg;
             SDL_Color c_bt_dim     = {90, 84, 66, 255};
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Bluetooth", "Bluetooth"));
             {
                 float toggle_y = 64.0f;
@@ -8091,7 +8078,7 @@ int main(void)
             draw_footer(ren, f_ftr,
                 tr("[DPAD] Elegir  [B] Conectar  [SELECT] Activar  [A] Volver", "[DPAD] Choose  [B] Connect  [SELECT] Toggle  [A] Back"), s_version);
         } else if (state == STATE_TIMEZONE_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Zona horaria", "Time Zone"));
 
             float tz_y0 = 60.0f;
@@ -8164,7 +8151,7 @@ int main(void)
                 tr("[B] Aplicar  [A] Volver  [L1/R1] Salto x5", "[B] Apply  [A] Back  [L1/R1] Jump x5"), s_version);
 
         } else if (state == STATE_SCREENDIM_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Ahorro de pantalla", "Screen Dimming"));
 
             float dim_y0 = 70.0f;
@@ -8229,7 +8216,7 @@ int main(void)
                 tr("[B] Guardar  [A] Volver", "[B] Save  [A] Back"), s_version);
 
         } else if (state == STATE_BACKUP_MENU) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Copia de seguridad", "Backup"));
             float bkm_y0 = 64.0f;
             float bkm_item_h = 34.0f;
@@ -8275,7 +8262,7 @@ int main(void)
             draw_footer(ren, f_ftr, tr("[B] Seleccionar  [A] Volver", "[B] Select  [A] Back"), s_version);
 
         } else if (state == STATE_BACKUP_LIST || (state == STATE_CONFIRM && confirm_return_state == STATE_BACKUP_LIST)) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 4, tr("Restaurar copia", "Restore Backup"));
             float bkl_y0 = 64.0f;
             float bkl_item_h = 26.0f;
@@ -8335,7 +8322,7 @@ int main(void)
             }
 
         } else if (state == STATE_AREXX_LIST) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 2, tr("ARexx Scripts", "ARexx Scripts"));
             float arx_y0 = 64.0f;
             float arx_item_h = 34.0f;
@@ -8428,7 +8415,7 @@ int main(void)
                     arxr_scroll_next_tick = 0;
                 }
             }
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Ejecutando Script", "Running Script"));
             draw_text(ren, f_ftr, arexx_scripts[arexx_selected].filename, c_menu_selbg, mx, 60.0f);
             if (arexx_still_running) {
@@ -8556,7 +8543,7 @@ int main(void)
                 draw_footer(ren, f_ftr, tr("[A] Volver", "[A] Back"), s_version);
 
         } else if (state == STATE_WIFI_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Red inalámbrica", "Wireless Network"));
 
             float wifi_y0 = 64.0f;
@@ -8639,7 +8626,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
                 s_version);
 
         } else if (state == STATE_LED_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("LEDs RGB analógicos", "Analog Stick LEDs"));
 
             static const char *LED_SLIDER_LABELS[][2] = {
@@ -8739,7 +8726,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             draw_text(ren, f_ftr,
                 wifi_field_selected == 0 ? "SSID" : tr("CONTRASEÑA", "PASSWORD"),
                 c_green, mx, 20.0f);
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
 
             draw_rect_filled(ren, mx, 56.0f, SCREEN_W - 40.0f, 30.0f, c_selbg);
             SDL_Color c_kb_val = c_menu_gold;
@@ -8803,7 +8790,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
 
         } else if (state == STATE_DEVMODE || (state == STATE_CONFIRM && confirm_return_state == STATE_DEVMODE)) {
             /* Titulo pequeño arriba a la izquierda */
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 2, tr("Modo Desarrollador", "Dev Mode"));
 
             /* Menú (columna izquierda), mismo estilo que el menu principal */
@@ -8962,7 +8949,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             const float SI_R = SI_X + SI_W;
             const float SI_ROW_H = 19.0f;
 
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, 20.0f, 25.0f, 2, tr("Diagnóstico del sistema", "System Diagnostics"));
 
 #define SI_SECTION(ytitle, title) do { \
@@ -9081,7 +9068,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             draw_footer(ren, f_ftr, tr("[B] Informe  [A] Volver", "[B] Export Report  [A] Back"), s_version);
         } else if (state == STATE_UPDATE) {
             const float UX = 20.0f;
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, UX, 25.0f, 2, tr("Actualización de sistema", "System Update"));
 
             /* Versión actual: ficha como las del menú principal */
@@ -9276,7 +9263,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             if (!s_shots_full) {
                 const float IX = 120.0f, IY = 63.0f, IW = 400.0f, IH = 300.0f;
                 const float TY = 377.0f, TH = 50.0f, TW = 600.0f;
-                draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+                draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
                 draw_active_dash_breadcrumbs(ren, f_gcr, SX, 25.0f, 2, tr("Capturas", "Screenshots"));
                 draw_rounded_rect_filled(ren, IX - 4.0f, IY - 4.0f, IW + 8.0f, IH + 8.0f, 8.0f, g_theme.row_bg);
                 if (sh_has) {
@@ -9371,7 +9358,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
         }
         else if (state == STATE_CONTROLLER_TEST) {
             const float CX = 20.0f;
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, CX, 25.0f, 3, tr("Test de mando", "Controller Test"));
 
             if (!joy) {
@@ -9688,7 +9675,6 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
         if (menu_icon_tex[mi]) SDL_DestroyTexture(menu_icon_tex[mi]);
     if (wifi_icon_tex) SDL_DestroyTexture(wifi_icon_tex);
     if (bt_icon_tex) SDL_DestroyTexture(bt_icon_tex);
-    if (ssh_icon_tex) SDL_DestroyTexture(ssh_icon_tex);
     for (int bi = 0; bi < 5; bi++) {
         if (battery_icon_levels[bi]) SDL_DestroyTexture(battery_icon_levels[bi]);
     }
