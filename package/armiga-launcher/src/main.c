@@ -3389,7 +3389,6 @@ static void draw_text_centered(SDL_Renderer *r, TTF_Font *f, const char *t,
  * Posicion fija: esquina superior derecha, y=18 */
 
 /* Dibuja footer unificado: leyenda izquierda + version derecha */
-static SDL_Texture *g_perf_icons[3] = {NULL, NULL, NULL};
 
 #define BT_MAX_DEVICES 16
 typedef struct { char mac[18]; char name[64]; int rssi; bool has_rssi; } BTDevice;
@@ -3449,25 +3448,11 @@ static void draw_footer(SDL_Renderer *ren, TTF_Font *f,
                         const char *legend, const char *version)
 {
     SDL_Color c_gray    = g_theme.text_light;
-    SDL_Color c_dkgreen = g_theme.text_light;
     SDL_Color c_gold    = g_theme.text_on_accent;
     SDL_Color c_lime    = g_theme.accent;
     const float f_ty = 454.0f; /* centrado entre la linea (438) y el borde inferior, por altura de mayuscula */
     draw_text(ren, f, legend, c_gray, 20.0f, f_ty);
     draw_text_right(ren, f, version, c_lime, SCREEN_W - 20.0f, f_ty);
-
-    int active_profile = g_cfg.perf_profile;
-    SDL_Texture *active_icon = (active_profile >= 0 && active_profile < 3) ? g_perf_icons[active_profile] : NULL;
-    if (active_icon) {
-        int ver_w = 0, ver_h = 0;
-        TTF_GetStringSize(f, version, 0, &ver_w, &ver_h);
-        float icon_size = 24.0f;
-        float icon_x = SCREEN_W - 20.0f - (float)ver_w - 10.0f - icon_size;
-        float icon_y = f_ty + ((float)ver_h - icon_size) / 2.0f - 1.0f;
-        SDL_SetTextureColorMod(active_icon, c_dkgreen.r, c_dkgreen.g, c_dkgreen.b);
-        SDL_FRect icon_dst = {icon_x, icon_y, icon_size, icon_size};
-        SDL_RenderTexture(ren, active_icon, NULL, &icon_dst);
-    }
 }
 
 
@@ -4962,9 +4947,6 @@ int main(void)
     SDL_Texture *perf_scale_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/perf-scale.png");
     if (perf_scale_tex) SDL_SetTextureScaleMode(perf_scale_tex, SDL_SCALEMODE_LINEAR);
     SDL_Texture *perf_battery_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/perf-battery.png");
-    g_perf_icons[0] = perf_bolt_tex;
-    g_perf_icons[1] = perf_scale_tex;
-    g_perf_icons[2] = perf_battery_tex;
     if (perf_battery_tex) SDL_SetTextureScaleMode(perf_battery_tex, SDL_SCALEMODE_LINEAR);
     SDL_Texture *arexx_icon_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/script.png");
     if (arexx_icon_tex) SDL_SetTextureScaleMode(arexx_icon_tex, SDL_SCALEMODE_LINEAR);
@@ -7168,6 +7150,20 @@ int main(void)
                                             t_ny + (float)(t_nh - t_uh) - 1.0f, tx + t_w - t_pad - t_ux);
                     }
                 }
+                /* Ficha de rendimiento, a lo ancho de las dos columnas. */
+                {
+                    const int pp = g_cfg.perf_profile;
+                    const char *val = pp == 0 ? tr("Máximo", "Maximum") :
+                                      pp == 2 ? tr("Ahorro", "Battery saver") : tr("Equilibrado", "Balanced");
+                    float py = t_y0 + 2.0f * (t_h + t_gap), ph = 34.0f;
+                    float pw = 2.0f * t_w + t_gap;
+                    int vw = 0, vh = 0;
+                    TTF_GetStringSize(f_gsm, val, 0, &vw, &vh);
+                    float ty = py + (ph - (float)vh) / 2.0f;
+                    draw_rounded_rect_filled(ren, t_x0, py, pw, ph, 12.0f, g_theme.row_bg);
+                    draw_text(ren, f_gsm, tr("Rendimiento", "Performance"), t_lblc, t_x0 + t_pad, ty);
+                    draw_text_right(ren, f_gsm, val, g_theme.accent, t_x0 + pw - t_pad, ty);
+                }
             }
         }
         /* Pildora "Ultima partida", centrada, ancho ajustado al contenido.
@@ -8978,7 +8974,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
         draw_bar_rounded(ren, SI_R - (float)_hw - (float)_tw - 70.0f, _ty + ((float)_th - 6.0f) / 2.0f, 60.0f, 6.0f, (pct) / 100.0f, _shade ? g_theme.bg : g_theme.row_bg, c_selbg); \
 } while(0)
 
-            char v[128], hi[24], gov[24] = "--", bat[24] = "--";
+            char v[128], hi[24], bat[24] = "--";
             float y;
 
             SI_SECTION(80.0f, tr("SISTEMA Y MÉTRICAS", "SYSTEM & METRICS"));
@@ -8989,8 +8985,8 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             {
                 int khz = 0;
                 read_sysfs_int("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", &khz);
-                read_sysfs_str("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", gov, sizeof(gov));
-                snprintf(v, sizeof(v), "Cortex-A53 @ %.2fGHz (%s)", khz > 0 ? khz / 1000000.0f : 1.42f, gov);
+                snprintf(v, sizeof(v), "Cortex-A53 @ %.2fGHz (%s)", khz > 0 ? khz / 1000000.0f : 1.42f, g_cfg.perf_profile == 0 ? tr("Máximo", "Maximum") :
+                         g_cfg.perf_profile == 2 ? tr("Ahorro", "Battery saver") : tr("Equilibrado", "Balanced"));
             }
             SI_ROW(y, "CPU", v, -1, ""); y += SI_ROW_H;
             {
