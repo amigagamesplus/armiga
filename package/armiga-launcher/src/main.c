@@ -4986,7 +4986,6 @@ int main(void)
     Uint64 tz_lerp_last_time = SDL_GetTicksNS();
     float dim_cursor_y = -1.0f;
     Uint64 dim_lerp_last_time = SDL_GetTicksNS();
-    float perf_cursor_y = -1.0f;
     Uint64 perf_lerp_last_time = SDL_GetTicksNS();
     float bt_cursor_y = -1.0f;
     Uint64 bt_lerp_last_time = SDL_GetTicksNS();
@@ -5005,9 +5004,6 @@ int main(void)
     float arexx_desc_max_line_w_cached = 0.0f;
     /* Cache de wrap de descripciones de perfil (Maximum/Balanced/Battery):
      * contenido fijo, solo depende del idioma, no de la seleccion. */
-    int perf_desc_cached_lang = -1;
-    int perf_desc_lines_cached[3] = {0, 0, 0};
-    float perf_desc_max_line_w_cached[3] = {0.0f, 0.0f, 0.0f};
     char *arexx_output = NULL;
     size_t arexx_output_len = 0;
     size_t arexx_output_cap = 0;
@@ -5650,11 +5646,11 @@ int main(void)
             }
             else if (state == STATE_PERF_CONFIG) {
                 if (ev.type == SDL_EVENT_KEY_DOWN) {
-                    if (ev.key.key == SDLK_UP) {
+                    if (ev.key.key == SDLK_UP || ev.key.key == SDLK_LEFT) {
                         perf_selected = (perf_selected - 1 + 3) % 3;
                         play_ui_click();
                     }
-                    if (ev.key.key == SDLK_DOWN) {
+                    if (ev.key.key == SDLK_DOWN || ev.key.key == SDLK_RIGHT) {
                         perf_selected = (perf_selected + 1) % 3;
                         play_ui_click();
                     }
@@ -5669,10 +5665,10 @@ int main(void)
                     }
                 }
                 if (ev.type == SDL_EVENT_JOYSTICK_HAT_MOTION) {
-                    if (ev.jhat.value == SDL_HAT_UP) {
+                    if (ev.jhat.value == SDL_HAT_UP || ev.jhat.value == SDL_HAT_LEFT) {
                         perf_selected = (perf_selected - 1 + 3) % 3;
                         play_ui_click();
-                    } else if (ev.jhat.value == SDL_HAT_DOWN) {
+                    } else if (ev.jhat.value == SDL_HAT_DOWN || ev.jhat.value == SDL_HAT_RIGHT) {
                         perf_selected = (perf_selected + 1) % 3;
                         play_ui_click();
                     }
@@ -7580,75 +7576,48 @@ int main(void)
         } else if (state == STATE_PERF_CONFIG) {
             draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Rendimiento", "Performance"));
-            struct { const char *title[2]; const char *desc[2]; SDL_Texture *icon; } perf_opts[3] = {
-                {{"Rendimiento máximo", "Maximum performance"},
-                 {"CPU y GPU siempre a máxima\nfrecuencia. Mayor consumo.",
-                  "CPU and GPU always at max\nfrequency. Higher consumption."},
-                 perf_bolt_tex},
-                {{"Equilibrado", "Balanced"},
-                 {"CPU adaptativa, GPU a máxima\nfrecuencia. Buen balance.",
-                  "Adaptive CPU, max GPU\nfrequency. Good balance."},
-                 perf_scale_tex},
-                {{"Ahorro de batería", "Battery saver"},
-                 {"CPU y GPU a frecuencia\nminima. Mayor autonomia.",
-                  "CPU and GPU at minimum\nfrequency. Longer battery life."},
-                 perf_battery_tex},
-            };
-            float perf_item_h = 58.0f;
-            float perf_y0 = 66.0f + (372.0f - 3.0f * perf_item_h) / 2.0f;
-            float perf_w = 480.0f;
-            float perf_x = (SCREEN_W - perf_w) / 2.0f;
+            /* Tres fichas en columnas: x 20..620, 240 px de alto, hueco de 8 px. */
             {
-                float target_y = perf_y0 + perf_selected * perf_item_h;
-                perf_cursor_y = target_y;
-            }
-            for (int i = 0; i < 3; i++) {
-                float iy = perf_y0 + i * perf_item_h;
-                bool sel = (i == perf_selected);
-                SDL_Color titlec = sel ? c_menu_gold : c_menu_beige;
-                float pill_h2 = perf_item_h - 8.0f;
-                char desc_flat[128];
-                snprintf(desc_flat, sizeof(desc_flat), "%s", perf_opts[i].desc[current_lang]);
-                for (char *p = desc_flat; *p; p++) if (*p == '\n') *p = ' ';
-                int tw = 0, th = 0;
-                TTF_GetStringSize(f_ftr, perf_opts[i].title[current_lang], 0, &tw, &th);
-                if (perf_desc_cached_lang != current_lang) {
-                    for (int pj = 0; pj < 3; pj++) {
-                        char desc_flat_pj[128];
-                        snprintf(desc_flat_pj, sizeof(desc_flat_pj), "%s", perf_opts[pj].desc[current_lang]);
-                        for (char *p = desc_flat_pj; *p; p++) if (*p == '\n') *p = ' ';
-                        perf_desc_lines_cached[pj] = measure_text_wrapped(f_ftr, desc_flat_pj, perf_w - 30.0f, &perf_desc_max_line_w_cached[pj]);
+                SDL_Texture *const icons[3] = { perf_bolt_tex, perf_scale_tex, perf_battery_tex };
+                const char *const name[3][2] = {
+                    {"Máximo", "Maximum"}, {"Equilibrado", "Balanced"}, {"Ahorro", "Battery saver"} };
+                const char *const desc[3][3][2] = {
+                    { {"Máxima velocidad.", "Full speed."}, {"Mayor consumo", "Higher battery"}, {"de batería.", "consumption."} },
+                    { {"La CPU se adapta", "CPU adapts"}, {"a la carga.", "to the load."}, {"Buen balance.", "Good balance."} },
+                    { {"Mínima velocidad.", "Lowest speed."}, {"Mayor", "Longer battery"}, {"autonomía.", "life."} } };
+                const char *const cpu[3][2] = { {"Máx", "Max"}, {"Adaptativa", "Adaptive"}, {"Mín", "Min"} };
+                const char *const gpu[3][2] = { {"Máx", "Max"}, {"Máx", "Max"}, {"Mín", "Min"} };
+                const float cgap = 8.0f, cw = (600.0f - 2.0f * cgap) / 3.0f, ch = 240.0f, cy0 = 108.0f;
+                const SDL_Color dimc = cat_mix(g_theme.row_bg, g_theme.text_light, 0.60f);
+                const float fh = (float)TTF_GetFontHeight(f_ftr);
+                for (int i = 0; i < 3; i++) {
+                    const float x = 20.0f + (float)i * (cw + cgap), cx = x + cw / 2.0f;
+                    const bool sel = (i == perf_selected);
+                    const SDL_Color fg = sel ? g_theme.text_on_accent : g_theme.text_light;
+                    const SDL_Color sub = sel ? g_theme.text_on_accent : dimc;
+                    draw_rounded_rect_filled(ren, x, cy0, cw, ch, 12.0f, sel ? g_theme.accent : g_theme.row_bg);
+                    if (icons[i]) {
+                        const SDL_Color ic = sel ? g_theme.text_on_accent : g_theme.accent;
+                        SDL_FRect dst = { cx - 20.0f, cy0 + 22.0f, 40.0f, 40.0f };
+                        SDL_SetTextureColorMod(icons[i], ic.r, ic.g, ic.b);
+                        SDL_RenderTexture(ren, icons[i], NULL, &dst);
                     }
-                    perf_desc_cached_lang = current_lang;
+                    draw_text_centered(ren, f_title, name[i][current_lang], fg, cx,
+                                       cy0 + 86.0f - (float)TTF_GetFontHeight(f_title) / 2.0f);
+                    for (int k = 0; k < 3; k++)
+                        draw_text_centered(ren, f_ftr, desc[i][k][current_lang], sub, cx,
+                                           cy0 + 112.0f + (float)k * 17.0f - fh / 2.0f);
+                    draw_line(ren, x + 14.0f, cy0 + 168.0f, x + cw - 14.0f, cy0 + 168.0f, sub);
+                    draw_text(ren, f_ftr, "CPU", sub, x + 18.0f, cy0 + 186.0f - fh / 2.0f);
+                    draw_text_right(ren, f_ftr, cpu[i][current_lang], fg, x + cw - 18.0f, cy0 + 186.0f - fh / 2.0f);
+                    draw_text(ren, f_ftr, "GPU", sub, x + 18.0f, cy0 + 205.0f - fh / 2.0f);
+                    draw_text_right(ren, f_ftr, gpu[i][current_lang], fg, x + cw - 18.0f, cy0 + 205.0f - fh / 2.0f);
+                    if (i == g_cfg.perf_profile) {
+                        draw_rounded_rect_filled(ren, cx - 3.0f, cy0 + ch + 12.0f, 6.0f, 6.0f, 3.0f, g_theme.accent);
+                        draw_text_centered(ren, f_ftr, tr("En uso", "In use"), g_theme.accent, cx,
+                                           cy0 + ch + 30.0f - fh / 2.0f);
+                    }
                 }
-                float desc_max_line_w = perf_desc_max_line_w_cached[i];
-                int desc_line_count = perf_desc_lines_cached[i];
-                float content_w = (tw > desc_max_line_w) ? (float)tw : desc_max_line_w;
-                /* Geometria real: texto arranca en perf_x+38, pill arranca en perf_x-10 */
-                float text_left_pad = 38.0f - (-10.0f); /* = 48: desde el borde del pill hasta el texto */
-                float pill_w2 = text_left_pad + content_w + 14.0f; /* margen derecho */
-                if (pill_w2 > perf_w + 10.0f) pill_w2 = perf_w + 10.0f;
-                /* Alto real: icono ocupa iy..iy+24, texto ocupa iy..iy+20+desc_line_count*15 */
-                float icon_bottom = 24.0f;
-                float text_bottom = 20.0f + (float)desc_line_count * 15.0f;
-                float content_bottom = (icon_bottom > text_bottom) ? icon_bottom : text_bottom;
-                float pill_h3 = content_bottom + 16.0f;
-                float pill_top3 = iy - 8.0f;
-                float blk_h = 20.0f + (float)(desc_line_count > 0 ? desc_line_count - 1 : 0) * 15.0f
-                              + (float)TTF_GetFontHeight(f_ftr);
-                float ty0 = pill_top3 + (pill_h3 - blk_h) / 2.0f;
-                float icon_y3 = pill_top3 + (pill_h3 - 24.0f) / 2.0f;
-                if (sel) {
-                    draw_rounded_rect_filled(ren, perf_x - 10.0f, perf_cursor_y - 8.0f,
-                                     pill_w2, pill_h3, pill_h3 / 2.0f, c_menu_selbg);
-                }
-                if (perf_opts[i].icon) {
-                    SDL_SetTextureColorMod(perf_opts[i].icon, titlec.r, titlec.g, titlec.b);
-                    SDL_FRect icon_dst = {perf_x + 4.0f, icon_y3, 24.0f, 24.0f};
-                    SDL_RenderTexture(ren, perf_opts[i].icon, NULL, &icon_dst);
-                }
-                draw_text(ren, f_ftr, perf_opts[i].title[current_lang], titlec, perf_x + 38.0f, ty0);
-                draw_text_wrapped(ren, f_ftr, desc_flat, titlec, perf_x + 38.0f, ty0 + 20.0f, perf_w - 30.0f, 15.0f);
             }
             draw_line(ren, mx, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
             draw_footer(ren, f_ftr,
