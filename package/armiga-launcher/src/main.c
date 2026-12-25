@@ -4372,7 +4372,8 @@ static void cover_reset(void) { s_cover_sel = -1; }
 /* ===== Galeria de capturas de RetroArch (STATE_SHOTS) ===== */
 #define SHOTS_DIR "/media/amiga_data/retroarch/screenshots"
 #define SHOTS_MAX 1500
-#define SHOTS_ANIM_MS 180
+#define SHOTS_SPRING_W 20.0f /* rigidez del muelle: unos 300 ms */
+#define SHOTS_GAP 16.0f
 typedef struct {
     char name[128];
     time_t mtime;
@@ -4385,13 +4386,13 @@ static bool s_shots_full = false;
 static bool s_shots_confirm = false;
 static Uint64 s_shots_hud_until = 0;
 /* Cache de 3 texturas: la actual y sus vecinas */
-static SDL_Texture *s_shots_tex[3] = { NULL, NULL, NULL };
-static int s_shots_tex_idx[3] = { -1, -1, -1 };
+static SDL_Texture *s_shots_tex[5] = { NULL, NULL, NULL, NULL, NULL };
+static int s_shots_tex_idx[5] = { -1, -1, -1, -1, -1 };
 /* Transicion de deslizamiento */
 static bool s_shots_anim = false;
-static int s_shots_anim_from = 0;
-static int s_shots_anim_dir = 1;
-static Uint64 s_shots_anim_t0 = 0;
+static float s_shots_off = 0.0f; /* desplazamiento en imagenes respecto a la actual */
+static float s_shots_vel = 0.0f;
+static Uint64 s_shots_anim_ns = 0;
 
 static int shots_cmp(const void *a, const void *b)
 {
@@ -4403,12 +4404,14 @@ static int shots_cmp(const void *a, const void *b)
 
 static void shots_release(void)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 5; i++) {
         if (s_shots_tex[i]) SDL_DestroyTexture(s_shots_tex[i]);
         s_shots_tex[i] = NULL;
         s_shots_tex_idx[i] = -1;
     }
     s_shots_anim = false;
+    s_shots_off = 0.0f;
+    s_shots_vel = 0.0f;
 }
 
 static void shots_scan(void)
@@ -4438,7 +4441,7 @@ static void shots_scan(void)
 
 static bool shots_cached(int idx)
 {
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 5; i++)
         if (s_shots_tex_idx[i] == idx) return true;
     return false;
 }
@@ -4447,13 +4450,13 @@ static bool shots_cached(int idx)
 static SDL_Texture *shots_tex(SDL_Renderer *ren, int idx)
 {
     if (idx < 0 || idx >= s_shots_n) return NULL;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 5; i++)
         if (s_shots_tex_idx[i] == idx) return s_shots_tex[i];
     int slot = -1;
-    for (int i = 0; i < 3 && slot < 0; i++)
+    for (int i = 0; i < 5 && slot < 0; i++)
         if (s_shots_tex_idx[i] < 0) slot = i;
-    for (int i = 0; i < 3 && slot < 0; i++)
-        if (s_shots_tex_idx[i] < s_shots_cur - 1 || s_shots_tex_idx[i] > s_shots_cur + 1) slot = i;
+    for (int i = 0; i < 5 && slot < 0; i++)
+        if (SDL_min(SDL_abs(s_shots_tex_idx[i] - s_shots_cur), s_shots_n - SDL_abs(s_shots_tex_idx[i] - s_shots_cur)) > 2) slot = i;
     if (slot < 0) slot = 0;
     if (s_shots_tex[slot]) SDL_DestroyTexture(s_shots_tex[slot]);
     char p[256];
@@ -4481,6 +4484,17 @@ static void shots_blit(SDL_Renderer *ren, SDL_Texture *t, float x, float y, floa
     SDL_SetRenderClipRect(ren, NULL);
 }
 
+/* Dibuja la tira de capturas visible, desplazada s_shots_off */
+static void shots_draw(SDL_Renderer *ren, float x, float y, float w, float h)
+{
+    for (int k = -2; k <= 2; k++) {
+        float dx = ((float)k + s_shots_off) * (w + SHOTS_GAP);
+        if (SDL_fabsf(dx) >= w) continue;
+        int idx = ((s_shots_cur + k) % s_shots_n + s_shots_n) % s_shots_n;
+        shots_blit(ren, shots_tex(ren, idx), x, y, w, h, dx);
+    }
+}
+
 /* delta: +-1 (con vuelta) o +-10 (sin vuelta). Solo anima los pasos de 1 */
 static void shots_move(int delta, Uint64 now)
 {
@@ -4493,12 +4507,14 @@ static void shots_move(int delta, Uint64 now)
     if (to == from) return;
     s_shots_cur = to;
     s_shots_hud_until = now + 2000;
-    int d = to - from;
-    s_shots_anim = (d == 1 || d == -1);
-    if (s_shots_anim) {
-        s_shots_anim_from = from;
-        s_shots_anim_dir = d;
-        s_shots_anim_t0 = now;
+    if (delta == 1 || delta == -1) {
+        if (!s_shots_anim) s_shots_anim_ns = 0;
+        s_shots_off = SDL_clamp(s_shots_off + (float)delta, -2.0f, 2.0f);
+        s_shots_anim = true;
+    } else {
+        s_shots_anim = false;
+        s_shots_off = 0.0f;
+        s_shots_vel = 0.0f;
     }
 }
 
@@ -9204,25 +9220,28 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             const float SX = 20.0f;
             const bool sh_has = (s_shots_n > 0);
             SDL_Texture *sh_cur = sh_has ? shots_tex(ren, s_shots_cur) : NULL;
-            SDL_Texture *sh_old = NULL;
-            float sh_p = 1.0f;
-            const float sh_dir = (float)s_shots_anim_dir;
             if (s_shots_anim) {
-                float lin = (float)(now_ticks - s_shots_anim_t0) / (float)SHOTS_ANIM_MS;
-                if (lin >= 1.0f) {
+                /* Muelle con amortiguamiento critico (solucion exacta) */
+                Uint64 t = SDL_GetTicksNS();
+                float dt = s_shots_anim_ns ? (float)(t - s_shots_anim_ns) * 1e-9f : 1.0f / 60.0f;
+                if (dt > 0.05f) dt = 0.05f;
+                s_shots_anim_ns = t;
+                float k = s_shots_vel + SHOTS_SPRING_W * s_shots_off;
+                float e = SDL_expf(-SHOTS_SPRING_W * dt);
+                s_shots_off = (s_shots_off + k * dt) * e;
+                s_shots_vel = (s_shots_vel - SHOTS_SPRING_W * k * dt) * e;
+                if (SDL_fabsf(s_shots_off) < 0.002f && SDL_fabsf(s_shots_vel) < 0.05f) {
                     s_shots_anim = false;
-                } else {
-                    float inv = 1.0f - (lin < 0.0f ? 0.0f : lin);
-                    sh_p = 1.0f - inv * inv * inv;
-                    sh_old = shots_tex(ren, s_shots_anim_from);
+                    s_shots_off = 0.0f;
+                    s_shots_vel = 0.0f;
                 }
             }
             /* Precarga de las vecinas con la pantalla quieta (una por fotograma) */
-            if (sh_has && !s_shots_anim && !s_shots_confirm) {
-                if (s_shots_cur + 1 < s_shots_n && !shots_cached(s_shots_cur + 1))
-                    (void)shots_tex(ren, s_shots_cur + 1);
-                else if (s_shots_cur > 0 && !shots_cached(s_shots_cur - 1))
-                    (void)shots_tex(ren, s_shots_cur - 1);
+            if (sh_has && SDL_fabsf(s_shots_off) < 0.02f && !s_shots_confirm) {
+                int nx = (s_shots_cur + 1) % s_shots_n;
+                int pv = (s_shots_cur + s_shots_n - 1) % s_shots_n;
+                if (!shots_cached(nx)) (void)shots_tex(ren, nx);
+                else if (!shots_cached(pv)) (void)shots_tex(ren, pv);
             }
 
             if (!s_shots_full) {
@@ -9232,13 +9251,8 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
                 draw_active_dash_breadcrumbs(ren, f_gcr, SX, 25.0f, 2, tr("Capturas", "Screenshots"));
                 draw_rounded_rect_filled(ren, IX - 4.0f, IY - 4.0f, IW + 8.0f, IH + 8.0f, 8.0f, g_theme.row_bg);
                 if (sh_has) {
-                    if (sh_old) {
-                        shots_blit(ren, sh_old, IX, IY, IW, IH, -sh_dir * IW * sh_p);
-                        shots_blit(ren, sh_cur, IX, IY, IW, IH, sh_dir * IW * (1.0f - sh_p));
-                    } else {
-                        shots_blit(ren, sh_cur, IX, IY, IW, IH, 0.0f);
-                    }
-                    if (!sh_cur && !sh_old)
+                    shots_draw(ren, IX, IY, IW, IH);
+                    if (!sh_cur)
                         draw_text(ren, f_ftr, tr("No se pudo abrir la imagen.", "Could not open the image."), c_gray, IX + 12.0f, IY + 12.0f);
                     if (s_shots_n > 1) {
                         draw_text(ren, f_title, "<", g_theme.accent, 84.0f, IY + IH / 2.0f - 14.0f);
@@ -9293,12 +9307,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
                 SDL_FRect sh_full = { 0.0f, 0.0f, (float)SCREEN_W, 480.0f };
                 SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
                 SDL_RenderFillRect(ren, &sh_full);
-                if (sh_old) {
-                    shots_blit(ren, sh_old, 0.0f, 0.0f, (float)SCREEN_W, 480.0f, -sh_dir * (float)SCREEN_W * sh_p);
-                    shots_blit(ren, sh_cur, 0.0f, 0.0f, (float)SCREEN_W, 480.0f, sh_dir * (float)SCREEN_W * (1.0f - sh_p));
-                } else {
-                    shots_blit(ren, sh_cur, 0.0f, 0.0f, (float)SCREEN_W, 480.0f, 0.0f);
-                }
+                if (sh_has) shots_draw(ren, 0.0f, 0.0f, (float)SCREEN_W, 480.0f);
                 if (sh_has && now_ticks < s_shots_hud_until) {
                     char pos[24];
                     snprintf(pos, sizeof(pos), "%d / %d", s_shots_cur + 1, s_shots_n);
