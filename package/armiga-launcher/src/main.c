@@ -6458,7 +6458,7 @@ int main(void)
                     ev.jbutton.button == BTN_SDL_A) {
                     if (update_phase == UPD_CONFIRM)
                         update_phase = UPD_DOWNLOADING;
-                    else if (update_phase != UPD_DOWNLOADING)
+                    else if (update_phase != UPD_DOWNLOADING && update_phase != UPD_VERIFYING)
                         state = STATE_MENU;
                 }
                 if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
@@ -6574,7 +6574,6 @@ int main(void)
                 arexx_count = list_arexx_scripts(arexx_scripts, AREXX_MAX_SCRIPTS);
             } else if (action == ACTION_SETTINGS) {
                 state = STATE_SETTINGS;
-                settings_selected = 0;
             } else if (action == ACTION_SHOTS) {
                 state = STATE_SHOTS;
                 shots_scan();
