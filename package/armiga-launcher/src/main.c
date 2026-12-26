@@ -3919,6 +3919,16 @@ static float bar_smooth(float *shown, Uint64 *last, float target, bool visible)
     return *shown;
 }
 
+/* Aviso breve en pildora (1,5 s) */
+static const char *s_toast_msg = NULL;
+static Uint64 s_toast_until = 0;
+
+static void toast(const char *msg)
+{
+    s_toast_msg = msg;
+    s_toast_until = SDL_GetTicks() + 1500;
+}
+
 static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
                             const char *time_str, bool wifi_up, int battery, bool bt_up,
                             bool update_available,
@@ -5840,7 +5850,7 @@ int main(void)
                 } else if (s_shots_confirm) {
                     if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) {
                         if (ev.jbutton.button == BTN_SDL_A) {
-                            shots_delete_current();
+                            shots_delete_current(); toast(tr("Captura borrada", "Screenshot deleted"));
                             s_shots_confirm = false;
                             s_shots_hud_until = sh_now + 2000;
                             play_ui_click();
@@ -6566,7 +6576,7 @@ int main(void)
                  * flash y draw_screen_corners, cuando el contenido de ESTE
                  * frame ya esta completamente dibujado y es valido. */
                 screenshot_capture_pending = true;
-                screenshot_flash_until = SDL_GetTicks() + 500;
+                screenshot_flash_until = SDL_GetTicks() + 500; toast(tr("Captura guardada", "Screenshot saved"));
             } else if (!combo_now) {
                 screenshot_combo_held = false;
             }
@@ -9623,6 +9633,15 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
         } else {
             brightness_popup_until = 0;
             bar_smooth(&s_bri_shown, &s_bri_t, brightness_pct / 100.0f, false);
+        }
+
+        if (s_toast_msg && SDL_GetTicks() < s_toast_until) {
+            int tw = 0, th = 0;
+            TTF_GetStringSize(f_ftr, s_toast_msg, 0, &tw, &th);
+            float pw = (float)tw + 40.0f, ph = 40.0f;
+            float px = (SCREEN_W - pw) / 2.0f, py = 385.0f;
+            draw_rounded_rect_filled(ren, px, py, pw, ph, ph / 2.0f, g_theme.row_bg);
+            draw_text(ren, f_ftr, s_toast_msg, g_theme.accent, px + 20.0f, py + (ph - (float)th) / 2.0f);
         }
 
         if (diag_pid > 0 || (diag_msg_until > 0 && SDL_GetTicks() < diag_msg_until)) {
