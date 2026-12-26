@@ -3904,6 +3904,21 @@ static float draw_status_pill(SDL_Renderer *ren, TTF_Font *f, float right_edge, 
 static void draw_line(SDL_Renderer *r, float x1, float y1,
                       float x2, float y2, SDL_Color c);
 
+/* Acerca el relleno de las barras de volumen/brillo al valor real; oculta, lo sigue sin animar */
+static float s_vol_shown = 0.0f, s_bri_shown = 0.0f;
+static Uint64 s_vol_t = 0, s_bri_t = 0;
+
+static float bar_smooth(float *shown, Uint64 *last, float target, bool visible)
+{
+    Uint64 now = SDL_GetTicksNS();
+    float dt = (float)(now - *last) * 1e-9f;
+    *last = now;
+    if (dt > 0.05f) dt = 0.05f;
+    if (!visible) *shown = target;
+    else *shown += (target - *shown) * (1.0f - SDL_expf(-18.0f * dt));
+    return *shown;
+}
+
 static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
                             const char *time_str, bool wifi_up, int battery, bool bt_up,
                             bool update_available,
@@ -9561,10 +9576,11 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             float bar_w = px + pw - 16.0f - bar_x;
             float bar_h = 10.0f;
             float bar_y = py + (ph - bar_h) / 2.0f;
-            float vfrac = volume_pct / 100.0f;
+            float vfrac = bar_smooth(&s_vol_shown, &s_vol_t, volume_pct / 100.0f, true);
             draw_bar_rounded(ren, bar_x, bar_y, bar_w, bar_h, vfrac, g_theme.bg, g_theme.accent);
         } else {
             volume_popup_until = 0;
+            bar_smooth(&s_vol_shown, &s_vol_t, volume_pct / 100.0f, false);
         }
 
         if (brightness_popup_until > 0 && SDL_GetTicks() < brightness_popup_until) {
@@ -9588,10 +9604,11 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             float bar_w2 = px2 + pw2 - 16.0f - bar_x2;
             float bar_h2 = 10.0f;
             float bar_y2 = py2 + (ph2 - bar_h2) / 2.0f;
-            float bfrac = brightness_pct / 100.0f;
+            float bfrac = bar_smooth(&s_bri_shown, &s_bri_t, brightness_pct / 100.0f, true);
             draw_bar_rounded(ren, bar_x2, bar_y2, bar_w2, bar_h2, bfrac, g_theme.bg, g_theme.accent);
         } else {
             brightness_popup_until = 0;
+            bar_smooth(&s_bri_shown, &s_bri_t, brightness_pct / 100.0f, false);
         }
 
         if (diag_pid > 0 || (diag_msg_until > 0 && SDL_GetTicks() < diag_msg_until)) {
