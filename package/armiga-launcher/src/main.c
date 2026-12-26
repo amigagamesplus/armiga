@@ -9302,7 +9302,21 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
                         draw_text(ren, f_title, ">", g_theme.accent, 544.0f, IY + IH / 2.0f - 14.0f);
                     }
                 } else {
-                    draw_text(ren, f_ftr, tr("No hay capturas de RetroArch.", "No RetroArch screenshots."), c_gray, IX + 12.0f, IY + 12.0f);
+                    /* Estado vacio: icono, texto y ayuda, centrados */
+                    static SDL_Texture *ic = NULL;
+                    if (!ic) ic = IMG_LoadTexture(ren, "/usr/share/armiga/icons/photo.png");
+                    if (ic) {
+                        SDL_SetTextureColorMod(ic, g_theme.accent.r, g_theme.accent.g, g_theme.accent.b);
+                        SDL_FRect d = { IX + (IW - 64.0f) / 2.0f, IY + 86.0f, 64.0f, 64.0f };
+                        SDL_RenderTexture(ren, ic, NULL, &d);
+                    }
+                    const char *l1 = tr("No hay capturas de RetroArch.", "No RetroArch screenshots.");
+                    const char *l2 = tr("Pulsa MODE+L1 en un juego para capturar.", "Press MODE+L1 in a game to take one.");
+                    int w1 = 0, w2 = 0, th = 0;
+                    TTF_GetStringSize(f_ftr, l1, 0, &w1, &th);
+                    TTF_GetStringSize(f_ftr, l2, 0, &w2, &th);
+                    draw_text(ren, f_ftr, l1, g_theme.text_light, IX + (IW - (float)w1) / 2.0f, IY + 170.0f);
+                    draw_text(ren, f_ftr, l2, c_gray, IX + (IW - (float)w2) / 2.0f, IY + 194.0f);
                 }
 
                 draw_rounded_rect_filled(ren, SX, TY, TW, TH, 12.0f, g_theme.row_bg);
