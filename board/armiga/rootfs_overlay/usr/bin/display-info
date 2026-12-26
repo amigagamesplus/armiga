@@ -1,0 +1,12 @@
+#!/bin/sh
+[ -d /sys/kernel/debug/dri ] || mount -t debugfs none /sys/kernel/debug
+cat /sys/kernel/debug/dri/*/state 2>/dev/null | awk '
+/mode: "/ {
+    resolution=$2
+    gsub(/[":]/, "", resolution)
+    frequency=$3
+    if (frequency > 0) {
+        printf "Resolución: %s px\nFrecuencia: %s Hz\n", resolution, frequency
+        exit
+    }
+}'
