@@ -5175,6 +5175,7 @@ int main(void)
     int gl_hat_dir = 0;     /* D-pad fisico mantenido en la lista: -1 arriba, +1 abajo */
     int gl_hold_dir = 0;    /* direccion en autorepetido (D-pad o stick) */
     Uint64 gl_hold_next = 0;
+    Uint64 gl_hold_t0 = 0;  /* inicio de la autorepeticion, para acelerar */
     int stick_axis_prev = 0; /* debounce del eje Y del stick izq. traducido a HAT en pantallas fuera de STATE_MENU */
     ExecRequest exec_req = EXEC_NONE;
     int action   = ACTION_NONE;
@@ -6693,11 +6694,11 @@ int main(void)
             int hd = gl_hat_dir ? gl_hat_dir : stick_axis_prev;
             if (hd != gl_hold_dir) {
                 gl_hold_dir = hd;
-                gl_hold_next = now_ticks + 350;
+                gl_hold_next = gl_hold_t0 = now_ticks + 350;
             } else if (hd != 0 && now_ticks >= gl_hold_next) {
                 int ns = games_selected + hd;
                 if (ns >= 0 && ns < g_games_n) games_selected = ns;
-                gl_hold_next = now_ticks + 60;
+                gl_hold_next = now_ticks + (now_ticks - gl_hold_t0 < 1000 ? 60 : now_ticks - gl_hold_t0 < 2500 ? 35 : 20);
             }
         } else {
             gl_hold_dir = 0;
