@@ -8,4 +8,5 @@ if [ -f /var/run/armiga-splash.pid ]; then
     kill "$(cat /var/run/armiga-splash.pid)" 2>/dev/null
     rm -f /var/run/armiga-splash.pid
 fi
-exec setsid -w /usr/bin/armiga-launcher
+# La salida va a un log para que no se vea en la consola al cambiar de pantalla
+exec setsid -w /usr/bin/armiga-launcher >/tmp/armiga-launcher.log 2>&1
