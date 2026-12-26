@@ -4996,7 +4996,7 @@ int main(void)
     if (jids && nj > 0) joy = SDL_OpenJoystick(jids[0]);
     SDL_free(jids);
 
-    int selected = 0;
+    static int selected = 0; /* se conserva al volver de RetroArch */
     float menu_cursor_y = -1.0f; /* -1 = sin inicializar, se fija en el primer frame de STATE_MENU */
     Uint64 menu_lerp_last_time = SDL_GetTicksNS();
     float settings_cursor_y = -1.0f;
