@@ -6459,6 +6459,17 @@ int main(void)
                     ev.jbutton.button == BTN_SDL_A) {
                     if (update_phase == UPD_CONFIRM)
                         update_phase = UPD_DOWNLOADING;
+                    else if (update_phase == UPD_ERROR) {
+                        /* Reintentar: vuelve a comprobar desde cero */
+                        update_phase = UPD_CHECKING;
+                        if (s_notes_pid > 0) { kill(s_notes_pid, SIGKILL); waitpid(s_notes_pid, NULL, 0); s_notes_pid = -1; }
+                        s_notes_state = 0;
+                        s_notes_scroll = 0;
+                        update_checked = false;
+                        upd_check_frame_shown = false;
+                        upd_verify_dl_started = false;
+                        upd_progress = 0.0f;
+                    }
                     else if (update_phase != UPD_DOWNLOADING && update_phase != UPD_VERIFYING)
                         state = STATE_MENU;
                 }
@@ -6565,6 +6576,7 @@ int main(void)
                 s_notes_scroll = 0;
                 update_checked = false;
                 upd_check_frame_shown = false;
+                upd_progress = 0.0f;
                 upd_verify_dl_started = false;
             } else if (action == ACTION_INFO) {
                 state = STATE_SYSINFO;
@@ -9224,6 +9236,8 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             draw_line(ren, UX, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
             if (update_phase == UPD_CONFIRM)
                 draw_footer(ren, f_ftr, tr("[B] Descargar e instalar  [A] Cancelar", "[B] Download and install  [A] Cancel"), s_version);
+            else if (update_phase == UPD_ERROR)
+                draw_footer(ren, f_ftr, tr("[B] Reintentar  [A] Volver", "[B] Retry  [A] Back"), s_version);
             else if (update_phase != UPD_DOWNLOADING)
                 draw_footer(ren, f_ftr, tr("[A] Volver", "[A] Back"), s_version);
             else
