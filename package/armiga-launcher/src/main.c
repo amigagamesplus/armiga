@@ -3980,21 +3980,21 @@ static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
             float icons_span = (gap + 3.0f) + bare_icon_sz + gap + bare_icon_sz
                                + (gap + 4.0f) + bare_icon_sz;
             float cap_h = pill_h + 8.0f;
-            float hz_w = 56.0f;
+            char hz_buf[12];
+            snprintf(hz_buf, sizeof(hz_buf), "%d Hz", g_cfg.refresh_hz ? g_cfg.refresh_hz : 60);
+            int hw = 0, hh_px = 0;
+            TTF_GetStringSize(f_status, hz_buf, 0, &hw, &hh_px);
+            float hz_w = (float)hw + 24.0f; /* crece con el texto */
             float cap_x = pill_x - icons_span - 12.0f - hz_w - 4.0f; /* 4 px de margen, como a la derecha */
             float cap_w = (pill_x + pill_w + 4.0f) - cap_x;
             draw_rounded_rect_filled(ren, cap_x, y - cap_h / 2.0f, cap_w, cap_h, cap_h / 2.0f, c_capsule);
 
             /* Frecuencia actual del panel */
-            char hz_buf[12];
-            snprintf(hz_buf, sizeof(hz_buf), "%d Hz", g_cfg.refresh_hz ? g_cfg.refresh_hz : 60);
             SDL_Color hz_fg = {
                 (Uint8)((float)c_capsule.r + ((float)c_cream.r - (float)c_capsule.r) * 0.75f),
                 (Uint8)((float)c_capsule.g + ((float)c_cream.g - (float)c_capsule.g) * 0.75f),
                 (Uint8)((float)c_capsule.b + ((float)c_cream.b - (float)c_capsule.b) * 0.75f),
                 255 };
-            int hw = 0, hh_px = 0;
-            TTF_GetStringSize(f_status, hz_buf, 0, &hw, &hh_px);
             draw_rounded_rect_filled(ren, cap_x + 4.0f, pill_y, hz_w, pill_h, pill_h / 2.0f, c_pill_off);
             draw_text(ren, f_status, hz_buf, hz_fg, cap_x + 4.0f + (hz_w - (float)hw) / 2.0f, y - (float)hh_px / 2.0f);
         }
