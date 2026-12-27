@@ -422,7 +422,7 @@ typedef struct {
     int dim_percent;
     int brightness_pct;
     int volume_pct;
-    int refresh_120hz;
+    int refresh_hz;
     int bt_enabled;
     int wifi_enabled;
     int samba_enabled;
@@ -434,7 +434,7 @@ static AppConfigCache g_cfg = {
     .perf_profile = 1, .ssh_enabled = 1,
     .dim_timeout_sec = 0, .dim_percent = 20,
     .brightness_pct = 80, .volume_pct = 80,
-    .refresh_120hz = 0, .bt_enabled = 1, .wifi_enabled = 1,
+    .refresh_hz = 0, .bt_enabled = 1, .wifi_enabled = 1,
     .samba_enabled = 1, .theme_index = 0, .click_sound_enabled = 1,
 };
 
@@ -459,7 +459,8 @@ static void config_load(void)
             else if (!strcmp(key, "DIM_PERCENT")) g_cfg.dim_percent = atoi(val);
             else if (!strcmp(key, "BRIGHTNESS_PCT")) g_cfg.brightness_pct = atoi(val);
             else if (!strcmp(key, "VOLUME_PCT")) g_cfg.volume_pct = atoi(val);
-            else if (!strcmp(key, "REFRESH_120HZ")) g_cfg.refresh_120hz = atoi(val);
+            else if (!strcmp(key, "REFRESH_HZ")) g_cfg.refresh_hz = atoi(val);
+            else if (!strcmp(key, "REFRESH_120HZ")) { if (!g_cfg.refresh_hz && atoi(val)) g_cfg.refresh_hz = 120; }
             else if (!strcmp(key, "BT_ENABLED")) g_cfg.bt_enabled = atoi(val);
             else if (!strcmp(key, "WIFI_ENABLED")) g_cfg.wifi_enabled = atoi(val);
             else if (!strcmp(key, "SAMBA_ENABLED")) g_cfg.samba_enabled = atoi(val);
@@ -475,7 +476,7 @@ static void config_load(void)
     if (g_cfg.brightness_pct > 100) g_cfg.brightness_pct = 100;
     if (g_cfg.volume_pct < 0) g_cfg.volume_pct = 0;
     if (g_cfg.volume_pct > 100) g_cfg.volume_pct = 100;
-    g_cfg.refresh_120hz = g_cfg.refresh_120hz ? 1 : 0;
+    if (g_cfg.refresh_hz != 50 && g_cfg.refresh_hz != 100 && g_cfg.refresh_hz != 120) g_cfg.refresh_hz = 60;
     g_cfg.bt_enabled = g_cfg.bt_enabled ? 1 : 0;
     g_cfg.wifi_enabled = g_cfg.wifi_enabled ? 1 : 0;
     g_cfg.samba_enabled = g_cfg.samba_enabled ? 1 : 0;
@@ -1535,18 +1536,21 @@ static void write_volume_pct(int pct)
     int unused_result = system(cmd);
     (void)unused_result;
 }
-/* Lee REFRESH_120HZ de armiga.cfg. Default: desactivado (0, = 60Hz). */
-static int read_refresh_120hz(void)
+/* Lee REFRESH_HZ de armiga.cfg. Default: 60. */
+static int read_refresh_hz(void)
 {
-    return g_cfg.refresh_120hz;
+    return g_cfg.refresh_hz ? g_cfg.refresh_hz : 60;
 }
-/* Guarda REFRESH_120HZ en armiga.cfg, preservando otras claves,
- * mismo patron que save_ssh_enabled. */
-static void save_refresh_120hz(int enabled)
+
+/* Guarda REFRESH_HZ en armiga.cfg, preservando otras claves. */
+static void save_refresh_hz(int hz)
 {
-    config_set_kv("REFRESH_120HZ", enabled ? "1" : "0");
-    g_cfg.refresh_120hz = enabled ? 1 : 0;
+    char val[8];
+    snprintf(val, sizeof(val), "%d", hz);
+    config_set_kv("REFRESH_HZ", val);
+    g_cfg.refresh_hz = hz;
 }
+
 /* Guarda SSH_ENABLED en armiga.cfg. */
 static void save_ssh_enabled(int enabled)
 {
@@ -1554,19 +1558,40 @@ static void save_ssh_enabled(int enabled)
     g_cfg.ssh_enabled = enabled ? 1 : 0;
 }
 /* Aplica el estado SSH en caliente, sin reiniciar. */
-static void apply_refresh_120hz(SDL_Window *win, int enabled)
+/* Aplica el modo de pantalla mas cercano a hz y devuelve el aplicado. */
+static int apply_refresh_hz(SDL_Window *win, int hz)
 {
     SDL_DisplayID disp = SDL_GetDisplayForWindow(win);
-    int num_modes = 0;
+    int num_modes = 0, best = -1, best_diff = 0, applied = hz;
     SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(disp, &num_modes);
     for (int i = 0; i < num_modes; i++) {
-        bool is_120 = modes[i]->refresh_rate > 100.0f;
-        if ((enabled && is_120) || (!enabled && !is_120)) {
-            SDL_SetWindowFullscreenMode(win, modes[i]);
-            break;
+        int rate = (int)(modes[i]->refresh_rate + 0.5f);
+        int diff = rate > hz ? rate - hz : hz - rate;
+        if (best < 0 || diff < best_diff) {
+            best = i;
+            best_diff = diff;
+            applied = rate;
         }
     }
+    if (best >= 0)
+        SDL_SetWindowFullscreenMode(win, modes[best]);
     SDL_free(modes);
+    return applied;
+}
+
+/* Siguiente frecuencia que ofrece el panel (vuelve a la menor). */
+static int next_refresh_hz(SDL_Window *win, int cur)
+{
+    SDL_DisplayID disp = SDL_GetDisplayForWindow(win);
+    int num_modes = 0, next = 0, lowest = 0;
+    SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(disp, &num_modes);
+    for (int i = 0; i < num_modes; i++) {
+        int rate = (int)(modes[i]->refresh_rate + 0.5f);
+        if (!lowest || rate < lowest) lowest = rate;
+        if (rate > cur && (!next || rate < next)) next = rate;
+    }
+    SDL_free(modes);
+    return next ? next : (lowest ? lowest : cur);
 }
 static void apply_ssh_enabled(int enabled)
 {
@@ -3364,7 +3389,6 @@ static void draw_text_centered(SDL_Renderer *r, TTF_Font *f, const char *t,
  * Posicion fija: esquina superior derecha, y=18 */
 
 /* Dibuja footer unificado: leyenda izquierda + version derecha */
-static SDL_Texture *g_perf_icons[3] = {NULL, NULL, NULL};
 
 #define BT_MAX_DEVICES 16
 typedef struct { char mac[18]; char name[64]; int rssi; bool has_rssi; } BTDevice;
@@ -3424,25 +3448,11 @@ static void draw_footer(SDL_Renderer *ren, TTF_Font *f,
                         const char *legend, const char *version)
 {
     SDL_Color c_gray    = g_theme.text_light;
-    SDL_Color c_dkgreen = g_theme.text_light;
     SDL_Color c_gold    = g_theme.text_on_accent;
     SDL_Color c_lime    = g_theme.accent;
     const float f_ty = 454.0f; /* centrado entre la linea (438) y el borde inferior, por altura de mayuscula */
     draw_text(ren, f, legend, c_gray, 20.0f, f_ty);
     draw_text_right(ren, f, version, c_lime, SCREEN_W - 20.0f, f_ty);
-
-    int active_profile = g_cfg.perf_profile;
-    SDL_Texture *active_icon = (active_profile >= 0 && active_profile < 3) ? g_perf_icons[active_profile] : NULL;
-    if (active_icon) {
-        int ver_w = 0, ver_h = 0;
-        TTF_GetStringSize(f, version, 0, &ver_w, &ver_h);
-        float icon_size = 24.0f;
-        float icon_x = SCREEN_W - 20.0f - (float)ver_w - 10.0f - icon_size;
-        float icon_y = f_ty + ((float)ver_h - icon_size) / 2.0f - 1.0f;
-        SDL_SetTextureColorMod(active_icon, c_dkgreen.r, c_dkgreen.g, c_dkgreen.b);
-        SDL_FRect icon_dst = {icon_x, icon_y, icon_size, icon_size};
-        SDL_RenderTexture(ren, active_icon, NULL, &icon_dst);
-    }
 }
 
 
@@ -3894,11 +3904,36 @@ static float draw_status_pill(SDL_Renderer *ren, TTF_Font *f, float right_edge, 
 static void draw_line(SDL_Renderer *r, float x1, float y1,
                       float x2, float y2, SDL_Color c);
 
+/* Acerca el relleno de las barras de volumen/brillo al valor real; oculta, lo sigue sin animar */
+static float s_vol_shown = 0.0f, s_bri_shown = 0.0f;
+static Uint64 s_vol_t = 0, s_bri_t = 0;
+
+static float bar_smooth(float *shown, Uint64 *last, float target, bool visible)
+{
+    Uint64 now = SDL_GetTicksNS();
+    float dt = (float)(now - *last) * 1e-9f;
+    *last = now;
+    if (dt > 0.05f) dt = 0.05f;
+    if (!visible) *shown = target;
+    else *shown += (target - *shown) * (1.0f - SDL_expf(-18.0f * dt));
+    return *shown;
+}
+
+/* Aviso breve en pildora (1,5 s) */
+static const char *s_toast_msg = NULL;
+static Uint64 s_toast_until = 0;
+
+static void toast(const char *msg)
+{
+    s_toast_msg = msg;
+    s_toast_until = SDL_GetTicks() + 1500;
+}
+
 static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
                             const char *time_str, bool wifi_up, int battery, bool bt_up,
                             bool update_available,
                             SDL_Texture *wifi_icon_tex, SDL_Texture *battery_icon_tex,
-                            SDL_Texture *bt_icon_tex, SDL_Texture *ssh_icon_tex,
+                            SDL_Texture *bt_icon_tex,
                             SDL_Texture *update_icon_tex)
 {
     SDL_Color c_cream     = g_theme.text_light;
@@ -3931,9 +3966,8 @@ static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
     {
         int hh = 0, mm = 0;
         sscanf(time_str, "%d:%d", &hh, &mm);
-        const char *ampm = (hh < 12) ? "am" : "pm";
         char time_display[24];
-        snprintf(time_display, sizeof(time_display), "%02d:%02d %s", hh, mm, ampm);
+        snprintf(time_display, sizeof(time_display), "%02d:%02d", hh, mm);
 
         char batt_buf[12];
         SDL_Color batt_fg = c_cream;
@@ -3968,12 +4002,26 @@ static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
 
         {
             /* Capsula exterior: abarca iconos + capsula interior de hora y bateria */
-            float icons_span = (gap + 3.0f) + bare_icon_sz + gap + bare_icon_sz + gap
-                               + bare_icon_sz + (gap + 4.0f) + bare_icon_sz;
+            float icons_span = (gap + 3.0f) + bare_icon_sz + gap + bare_icon_sz
+                               + (gap + 4.0f) + bare_icon_sz;
             float cap_h = pill_h + 8.0f;
-            float cap_x = pill_x - icons_span - 5.0f;
+            char hz_buf[12];
+            snprintf(hz_buf, sizeof(hz_buf), "%d Hz", g_cfg.refresh_hz ? g_cfg.refresh_hz : 60);
+            int hw = 0, hh_px = 0;
+            TTF_GetStringSize(f_status, hz_buf, 0, &hw, &hh_px);
+            float hz_w = (float)hw + 24.0f; /* crece con el texto */
+            float cap_x = pill_x - icons_span - 12.0f - hz_w - 4.0f; /* 4 px de margen, como a la derecha */
             float cap_w = (pill_x + pill_w + 4.0f) - cap_x;
             draw_rounded_rect_filled(ren, cap_x, y - cap_h / 2.0f, cap_w, cap_h, cap_h / 2.0f, c_capsule);
+
+            /* Frecuencia actual del panel */
+            SDL_Color hz_fg = {
+                (Uint8)((float)c_capsule.r + ((float)c_cream.r - (float)c_capsule.r) * 0.75f),
+                (Uint8)((float)c_capsule.g + ((float)c_cream.g - (float)c_capsule.g) * 0.75f),
+                (Uint8)((float)c_capsule.b + ((float)c_cream.b - (float)c_capsule.b) * 0.75f),
+                255 };
+            draw_rounded_rect_filled(ren, cap_x + 4.0f, pill_y, hz_w, pill_h, pill_h / 2.0f, c_pill_off);
+            draw_text(ren, f_status, hz_buf, hz_fg, cap_x + 4.0f + (hz_w - (float)hw) / 2.0f, y - (float)hh_px / 2.0f);
         }
         draw_rounded_rect_filled(ren, pill_x, pill_y, pill_w, pill_h, pill_h / 2.0f, pill_bg);
 
@@ -4008,16 +4056,6 @@ static float draw_statusbar(SDL_Renderer *ren, TTF_Font *f_status,
         SDL_SetTextureColorMod(bt_icon_tex, bt_fg.r, bt_fg.g, bt_fg.b);
         SDL_FRect icon_dst = {right - bare_icon_sz, y - bare_icon_sz / 2.0f, bare_icon_sz, bare_icon_sz};
         SDL_RenderTexture(ren, bt_icon_tex, NULL, &icon_dst);
-        right -= bare_icon_sz;
-    }
-    right -= gap;
-
-    int ssh_on = g_cfg.ssh_enabled;
-    SDL_Color ssh_fg = ssh_on ? c_lime : c_dim_fg;
-    if (ssh_icon_tex) {
-        SDL_SetTextureColorMod(ssh_icon_tex, ssh_fg.r, ssh_fg.g, ssh_fg.b);
-        SDL_FRect icon_dst = {right - bare_icon_sz, y - bare_icon_sz / 2.0f, bare_icon_sz, bare_icon_sz};
-        SDL_RenderTexture(ren, ssh_icon_tex, NULL, &icon_dst);
         right -= bare_icon_sz;
     }
     right -= gap + 4.0f;
@@ -4373,7 +4411,8 @@ static void cover_reset(void) { s_cover_sel = -1; }
 /* ===== Galeria de capturas de RetroArch (STATE_SHOTS) ===== */
 #define SHOTS_DIR "/media/amiga_data/retroarch/screenshots"
 #define SHOTS_MAX 1500
-#define SHOTS_ANIM_MS 180
+#define SHOTS_SPRING_W 20.0f /* rigidez del muelle: unos 300 ms */
+#define SHOTS_GAP 16.0f
 typedef struct {
     char name[128];
     time_t mtime;
@@ -4386,13 +4425,13 @@ static bool s_shots_full = false;
 static bool s_shots_confirm = false;
 static Uint64 s_shots_hud_until = 0;
 /* Cache de 3 texturas: la actual y sus vecinas */
-static SDL_Texture *s_shots_tex[3] = { NULL, NULL, NULL };
-static int s_shots_tex_idx[3] = { -1, -1, -1 };
+static SDL_Texture *s_shots_tex[5] = { NULL, NULL, NULL, NULL, NULL };
+static int s_shots_tex_idx[5] = { -1, -1, -1, -1, -1 };
 /* Transicion de deslizamiento */
 static bool s_shots_anim = false;
-static int s_shots_anim_from = 0;
-static int s_shots_anim_dir = 1;
-static Uint64 s_shots_anim_t0 = 0;
+static float s_shots_off = 0.0f; /* desplazamiento en imagenes respecto a la actual */
+static float s_shots_vel = 0.0f;
+static Uint64 s_shots_anim_ns = 0;
 
 static int shots_cmp(const void *a, const void *b)
 {
@@ -4404,12 +4443,14 @@ static int shots_cmp(const void *a, const void *b)
 
 static void shots_release(void)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 5; i++) {
         if (s_shots_tex[i]) SDL_DestroyTexture(s_shots_tex[i]);
         s_shots_tex[i] = NULL;
         s_shots_tex_idx[i] = -1;
     }
     s_shots_anim = false;
+    s_shots_off = 0.0f;
+    s_shots_vel = 0.0f;
 }
 
 static void shots_scan(void)
@@ -4439,7 +4480,7 @@ static void shots_scan(void)
 
 static bool shots_cached(int idx)
 {
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 5; i++)
         if (s_shots_tex_idx[i] == idx) return true;
     return false;
 }
@@ -4448,13 +4489,13 @@ static bool shots_cached(int idx)
 static SDL_Texture *shots_tex(SDL_Renderer *ren, int idx)
 {
     if (idx < 0 || idx >= s_shots_n) return NULL;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 5; i++)
         if (s_shots_tex_idx[i] == idx) return s_shots_tex[i];
     int slot = -1;
-    for (int i = 0; i < 3 && slot < 0; i++)
+    for (int i = 0; i < 5 && slot < 0; i++)
         if (s_shots_tex_idx[i] < 0) slot = i;
-    for (int i = 0; i < 3 && slot < 0; i++)
-        if (s_shots_tex_idx[i] < s_shots_cur - 1 || s_shots_tex_idx[i] > s_shots_cur + 1) slot = i;
+    for (int i = 0; i < 5 && slot < 0; i++)
+        if (SDL_min(SDL_abs(s_shots_tex_idx[i] - s_shots_cur), s_shots_n - SDL_abs(s_shots_tex_idx[i] - s_shots_cur)) > 2) slot = i;
     if (slot < 0) slot = 0;
     if (s_shots_tex[slot]) SDL_DestroyTexture(s_shots_tex[slot]);
     char p[256];
@@ -4482,6 +4523,17 @@ static void shots_blit(SDL_Renderer *ren, SDL_Texture *t, float x, float y, floa
     SDL_SetRenderClipRect(ren, NULL);
 }
 
+/* Dibuja la tira de capturas visible, desplazada s_shots_off */
+static void shots_draw(SDL_Renderer *ren, float x, float y, float w, float h)
+{
+    for (int k = -2; k <= 2; k++) {
+        float dx = ((float)k + s_shots_off) * (w + SHOTS_GAP);
+        if (SDL_fabsf(dx) >= w) continue;
+        int idx = ((s_shots_cur + k) % s_shots_n + s_shots_n) % s_shots_n;
+        shots_blit(ren, shots_tex(ren, idx), x, y, w, h, dx);
+    }
+}
+
 /* delta: +-1 (con vuelta) o +-10 (sin vuelta). Solo anima los pasos de 1 */
 static void shots_move(int delta, Uint64 now)
 {
@@ -4494,12 +4546,14 @@ static void shots_move(int delta, Uint64 now)
     if (to == from) return;
     s_shots_cur = to;
     s_shots_hud_until = now + 2000;
-    int d = to - from;
-    s_shots_anim = (d == 1 || d == -1);
-    if (s_shots_anim) {
-        s_shots_anim_from = from;
-        s_shots_anim_dir = d;
-        s_shots_anim_t0 = now;
+    if (delta == 1 || delta == -1) {
+        if (!s_shots_anim) s_shots_anim_ns = 0;
+        s_shots_off = SDL_clamp(s_shots_off + (float)delta, -2.0f, 2.0f);
+        s_shots_anim = true;
+    } else {
+        s_shots_anim = false;
+        s_shots_off = 0.0f;
+        s_shots_vel = 0.0f;
     }
 }
 
@@ -4519,6 +4573,137 @@ static void shots_delete_current(void)
 }
 
 /* Libera la textura (hay que llamarla antes de destruir el renderer). */
+static Uint64 s_letter_until = 0;
+
+/* ===== Borrado de un titulo del catalogo ===== */
+static char s_del_path[300] = ""; /* no vacio = pidiendo confirmacion */
+static char s_del_title[112] = "";
+static unsigned s_del_crc = 0;
+
+#define RA_CFG_DIR "/media/amiga_data/retroarch/config"
+
+/* Reescribe un fichero TSV quitando las lineas cuyo campo n (0..) sea k1 o k2 */
+static void del_tsv_lines(const char *file, int field, const char *k1, const char *k2)
+{
+    FILE *in = fopen(file, "r");
+    if (!in) return;
+    char tmp[400];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", file);
+    FILE *out = fopen(tmp, "w");
+    if (!out) { fclose(in); return; }
+    char line[600], copy[600];
+    while (fgets(line, sizeof(line), in)) {
+        safe_copy(copy, line, sizeof(copy));
+        copy[strcspn(copy, "\r\n")] = '\0';
+        char *p = copy;
+        for (int i = 0; i < field && p; i++) { p = strchr(p, '\t'); if (p) p++; }
+        if (p && (strcmp(p, k1) == 0 || strcmp(p, k2) == 0)) continue;
+        fputs(line, out);
+    }
+    bool ok = !ferror(in) && !ferror(out);
+    fclose(in);
+    if (fclose(out) != 0) ok = false;
+    if (ok) rename(tmp, file); else unlink(tmp);
+}
+
+/* Quita del historial de RetroArch (.lpl, JSON) las entradas de esa ruta */
+static void del_history_entry(const char *rom)
+{
+    static char buf[262144];
+    FILE *f = fopen(RETROARCH_HISTORY_PATH, "r");
+    if (!f) return;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    bool whole = feof(f) && !ferror(f);
+    fclose(f);
+    if (!whole) return;
+    buf[n] = '\0';
+    char needle[360];
+    snprintf(needle, sizeof(needle), "\"path\": \"%s\"", rom);
+    bool changed = false;
+    char *hit;
+    while ((hit = strstr(buf, needle)) != NULL) {
+        char *start = hit;
+        while (start > buf && strncmp(start, "\n    {", 6) != 0) start--;
+        char *end = strstr(hit, "\n    }");
+        if (start == buf || !end) break;
+        end += 6;
+        if (*end == ',') end++;
+        else if (start[-1] == ',') start--;
+        memmove(start, end, strlen(end) + 1);
+        changed = true;
+    }
+    if (!changed) return;
+    const char *tmp = RETROARCH_HISTORY_PATH ".tmp";
+    FILE *out = fopen(tmp, "w");
+    if (!out) return;
+    bool ok = fputs(buf, out) >= 0;
+    if (fclose(out) != 0) ok = false;
+    if (ok) rename(tmp, RETROARCH_HISTORY_PATH); else unlink(tmp);
+}
+
+/* Borra partidas y estados "<stem>.<ext>" de un directorio */
+static void del_saves(const char *dir, const char *stem)
+{
+    DIR *d = opendir(dir);
+    if (!d) return;
+    size_t l = strlen(stem);
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strncmp(de->d_name, stem, l) != 0) continue;
+        const char *e = de->d_name + l;
+        if (strncmp(e, ".state", 6) != 0 && strcmp(e, ".srm") != 0 && strcmp(e, ".sav") != 0 &&
+            strcmp(e, ".nvr") != 0 && strcmp(e, ".rtc") != 0) continue;
+        char p[600];
+        snprintf(p, sizeof(p), "%s/%s", dir, de->d_name);
+        unlink(p);
+    }
+    closedir(d);
+}
+
+/* Borra el fichero y todo su rastro. false si no se pudo borrar el .lha */
+static bool cat_delete_game(const char *rom, unsigned crc)
+{
+    if (strncmp(rom, CATALOG_WHD_DIR "/", strlen(CATALOG_WHD_DIR) + 1) != 0) return false;
+    if (s_dl_pid > 0 && s_dl_crc == crc) {
+        kill(s_dl_pid, SIGKILL);
+        waitpid(s_dl_pid, NULL, 0);
+        s_dl_pid = -1;
+        unlink(COVER_TMP);
+    }
+    if (unlink(rom) != 0) return false;
+
+    const char *bn = strrchr(rom, '/') + 1;
+    char stem[200], thumb[200], p[600], key[16];
+    safe_copy(stem, bn, sizeof(stem));
+    char *dot = strrchr(stem, '.');
+    if (dot) *dot = '\0';
+
+    snprintf(p, sizeof(p), COVER_DIR "/%08x.png", crc);  unlink(p);
+    snprintf(p, sizeof(p), COVER_DIR "/%08x.none", crc); unlink(p);
+    snprintf(p, sizeof(p), COVER_DIR "/custom/%s.png", stem); unlink(p);
+
+    safe_copy(thumb, stem, sizeof(thumb)); /* RetroArch cambia estos caracteres por _ */
+    for (char *q = thumb; *q; q++)
+        if (strchr("&*/:`<>?\\|", *q)) *q = '_';
+    static const char *const kinds[3] = { "Named_Snaps", "Named_Titles", "Named_Boxarts" };
+    for (int i = 0; i < 3; i++) {
+        snprintf(p, sizeof(p), RA_CFG_DIR "/thumbnails/Commodore - Amiga/%s/%s.png", kinds[i], thumb);
+        unlink(p);
+    }
+    snprintf(p, sizeof(p), RA_CFG_DIR "/playlists/logs/PUAE 2021/%s.lrtl", stem); unlink(p);
+    del_saves("/media/amiga_data/retroarch/saves", stem);
+    del_saves("/media/amiga_data/retroarch/saves/PUAE 2021", stem);
+    del_saves("/media/amiga_data/retroarch/states", stem);
+    del_saves("/media/amiga_data/retroarch/states/PUAE 2021", stem);
+
+    snprintf(key, sizeof(key), "%08x", crc);
+    del_tsv_lines(PLAYTIME_PATH, 1, key, rom);
+    del_tsv_lines(CATALOG_CACHE, 3, bn, bn);
+    del_history_entry(rom);
+    sync();
+    return true;
+}
+
 static void cover_release(void)
 {
     if (s_cover_tex) { SDL_DestroyTexture(s_cover_tex); s_cover_tex = NULL; }
@@ -4863,7 +5048,7 @@ int main(void)
     SDL_Window *win = SDL_CreateWindow("armiga",
         SCREEN_W, SCREEN_H, SDL_WINDOW_FULLSCREEN);
     if (!win) { TTF_Quit(); SDL_Quit(); return 1; }
-    apply_refresh_120hz(win, read_refresh_120hz());
+    g_cfg.refresh_hz = apply_refresh_hz(win, read_refresh_hz());
 
     SDL_Renderer *ren = SDL_CreateRenderer(win, NULL);
     if (!ren) { SDL_DestroyWindow(win); TTF_Quit(); SDL_Quit(); return 1; }
@@ -4927,8 +5112,6 @@ int main(void)
     if (wifi_icon_tex) SDL_SetTextureScaleMode(wifi_icon_tex, SDL_SCALEMODE_LINEAR);
     SDL_Texture *bt_icon_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/bluetooth.png");
     if (bt_icon_tex) SDL_SetTextureScaleMode(bt_icon_tex, SDL_SCALEMODE_LINEAR);
-    SDL_Texture *ssh_icon_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/ssh-terminal.png");
-    if (ssh_icon_tex) SDL_SetTextureScaleMode(ssh_icon_tex, SDL_SCALEMODE_LINEAR);
     /* 5 niveles de icono de bateria (Tabler battery/-1/-2/-3/-4), elegidos
      * dinamicamente segun el porcentaje real en vez de un icono fijo. */
     SDL_Texture *battery_icon_levels[5];
@@ -4950,9 +5133,6 @@ int main(void)
     SDL_Texture *perf_scale_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/perf-scale.png");
     if (perf_scale_tex) SDL_SetTextureScaleMode(perf_scale_tex, SDL_SCALEMODE_LINEAR);
     SDL_Texture *perf_battery_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/perf-battery.png");
-    g_perf_icons[0] = perf_bolt_tex;
-    g_perf_icons[1] = perf_scale_tex;
-    g_perf_icons[2] = perf_battery_tex;
     if (perf_battery_tex) SDL_SetTextureScaleMode(perf_battery_tex, SDL_SCALEMODE_LINEAR);
     SDL_Texture *arexx_icon_tex = IMG_LoadTexture(ren, "/usr/share/armiga/icons/script.png");
     if (arexx_icon_tex) SDL_SetTextureScaleMode(arexx_icon_tex, SDL_SCALEMODE_LINEAR);
@@ -4972,7 +5152,7 @@ int main(void)
     if (jids && nj > 0) joy = SDL_OpenJoystick(jids[0]);
     SDL_free(jids);
 
-    int selected = 0;
+    static int selected = 0; /* se conserva al volver de RetroArch */
     float menu_cursor_y = -1.0f; /* -1 = sin inicializar, se fija en el primer frame de STATE_MENU */
     Uint64 menu_lerp_last_time = SDL_GetTicksNS();
     float settings_cursor_y = -1.0f;
@@ -4992,7 +5172,6 @@ int main(void)
     Uint64 tz_lerp_last_time = SDL_GetTicksNS();
     float dim_cursor_y = -1.0f;
     Uint64 dim_lerp_last_time = SDL_GetTicksNS();
-    float perf_cursor_y = -1.0f;
     Uint64 perf_lerp_last_time = SDL_GetTicksNS();
     float bt_cursor_y = -1.0f;
     Uint64 bt_lerp_last_time = SDL_GetTicksNS();
@@ -5011,9 +5190,6 @@ int main(void)
     float arexx_desc_max_line_w_cached = 0.0f;
     /* Cache de wrap de descripciones de perfil (Maximum/Balanced/Battery):
      * contenido fijo, solo depende del idioma, no de la seleccion. */
-    int perf_desc_cached_lang = -1;
-    int perf_desc_lines_cached[3] = {0, 0, 0};
-    float perf_desc_max_line_w_cached[3] = {0.0f, 0.0f, 0.0f};
     char *arexx_output = NULL;
     size_t arexx_output_len = 0;
     size_t arexx_output_cap = 0;
@@ -5112,10 +5288,13 @@ int main(void)
     int gamma_off = g_cfg.gamma_offset;
     int calib_row = 0;
     if (gamma_off != 0) panel_gamma_apply(gamma_off);
+    /* Un cambio de modo reinicia el panel y borra la gamma: reaplicarla despues. */
+    Uint64 gamma_reapply_until = gamma_off != 0 ? SDL_GetTicks() + 1500 : 0;
+    Uint64 gamma_reapply_next = 0;
     apply_perf_profile(perf_selected);
     int dim_max_brightness = read_max_brightness();
     int ssh_enabled = g_cfg.ssh_enabled; /* aplicado ya por S51ssh-toggle en boot, solo reflejar estado en UI */
-    int refresh_120hz = read_refresh_120hz(); /* aplicado ya al crear la ventana, solo reflejar estado en UI */
+    int refresh_hz = read_refresh_hz(); /* aplicado ya al crear la ventana, solo reflejar estado en UI */
     int samba_enabled = read_samba_enabled(); /* aplicado ya por S92samba-toggle en boot, solo reflejar estado en UI */
     int bt_enabled = read_bt_enabled(); /* aplicado ya por S41bluetooth-toggle en boot, solo reflejar estado en UI */
     int wifi_enabled = read_wifi_enabled(); /* aplicado ya por S41wifi-toggle en boot, solo reflejar estado en UI */
@@ -5152,6 +5331,7 @@ int main(void)
     int gl_hat_dir = 0;     /* D-pad fisico mantenido en la lista: -1 arriba, +1 abajo */
     int gl_hold_dir = 0;    /* direccion en autorepetido (D-pad o stick) */
     Uint64 gl_hold_next = 0;
+    Uint64 gl_hold_t0 = 0;  /* inicio de la autorepeticion, para acelerar */
     int stick_axis_prev = 0; /* debounce del eje Y del stick izq. traducido a HAT en pantallas fuera de STATE_MENU */
     ExecRequest exec_req = EXEC_NONE;
     int action   = ACTION_NONE;
@@ -5203,7 +5383,6 @@ int main(void)
     char dash_ram[32]          = "--";
     Uint64 last_menu_refresh   = 0;
     Uint64 last_cpu_temp_sample = 0;
-    int sysinfo_page = 0; /* 0 = Sistema/Metricas/Volumenes, 1 = Specs/Software/Red */
     char sysinfo_temp[16]      = "--";
     char sysinfo_cpu_usage[8]  = "--";
     int  sysinfo_cpu_pct       = 0;
@@ -5273,6 +5452,15 @@ int main(void)
     float item_h  = 34.0f;
 
     while (running) {
+        if (gamma_reapply_until) {
+            Uint64 gt = SDL_GetTicks();
+            if (gt >= gamma_reapply_until) {
+                gamma_reapply_until = 0;
+            } else if (gt >= gamma_reapply_next) {
+                gamma_reapply_next = gt + 100;
+                if (gamma_off != 0) panel_gamma_apply(gamma_off);
+            }
+        }
         /* Resincroniza las variables "maestras" de color con g_theme cada
          * frame: se declararon una sola vez arriba (antes del bucle), asi
          * que un cambio de tema en caliente (STATE_THEME_CONFIG) no las
@@ -5562,10 +5750,11 @@ int main(void)
                             state = STATE_BLUETOOTH_CONFIG;
                             break;
                         case 10:
-                            refresh_120hz = !refresh_120hz;
-                            save_refresh_120hz(refresh_120hz);
-                            apply_refresh_120hz(win, refresh_120hz);
-                            set_retroarch_refresh_rate(refresh_120hz ? 120 : 60);
+                            refresh_hz = apply_refresh_hz(win, next_refresh_hz(win, refresh_hz));
+                            gamma_reapply_until = SDL_GetTicks() + 1500;
+                            gamma_reapply_next = 0;
+                            save_refresh_hz(refresh_hz);
+                            set_retroarch_refresh_rate(refresh_hz);
                             break;
                         case 11:
                             confirm_target = SETTINGS_ACTION_FACTORY_RESET;
@@ -5644,11 +5833,11 @@ int main(void)
             }
             else if (state == STATE_PERF_CONFIG) {
                 if (ev.type == SDL_EVENT_KEY_DOWN) {
-                    if (ev.key.key == SDLK_UP) {
+                    if (ev.key.key == SDLK_UP || ev.key.key == SDLK_LEFT) {
                         perf_selected = (perf_selected - 1 + 3) % 3;
                         play_ui_click();
                     }
-                    if (ev.key.key == SDLK_DOWN) {
+                    if (ev.key.key == SDLK_DOWN || ev.key.key == SDLK_RIGHT) {
                         perf_selected = (perf_selected + 1) % 3;
                         play_ui_click();
                     }
@@ -5663,10 +5852,10 @@ int main(void)
                     }
                 }
                 if (ev.type == SDL_EVENT_JOYSTICK_HAT_MOTION) {
-                    if (ev.jhat.value == SDL_HAT_UP) {
+                    if (ev.jhat.value == SDL_HAT_UP || ev.jhat.value == SDL_HAT_LEFT) {
                         perf_selected = (perf_selected - 1 + 3) % 3;
                         play_ui_click();
-                    } else if (ev.jhat.value == SDL_HAT_DOWN) {
+                    } else if (ev.jhat.value == SDL_HAT_DOWN || ev.jhat.value == SDL_HAT_RIGHT) {
                         perf_selected = (perf_selected + 1) % 3;
                         play_ui_click();
                     }
@@ -5727,6 +5916,28 @@ int main(void)
             else if (state == STATE_GAME_LIST) {
                 int gn = g_games_n;
                 bool g_launch = false;
+                if (s_del_path[0]) {
+                    /* Confirmacion: [B] fisico borra, [A] cancela */
+                    if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN && ev.jbutton.button == BTN_SDL_A) {
+                        if (cat_delete_game(s_del_path, s_del_crc)) {
+                            if (has_last_game && strcmp(last_game_rom_path, s_del_path) == 0)
+                                has_last_game = false;
+                            catalog_load();
+                            cover_reset();
+                            if (games_selected > g_games_n - 1) games_selected = g_games_n - 1;
+                            if (games_selected < 0) games_selected = 0;
+                            toast(tr("Título borrado", "Title deleted"));
+                        } else {
+                            toast(tr("No se pudo borrar", "Could not delete"));
+                        }
+                        s_del_path[0] = '\0';
+                    } else if ((ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN && ev.jbutton.button == BTN_SDL_B) ||
+                               (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE)) {
+                        s_del_path[0] = '\0';
+                    }
+                    ev.type = SDL_EVENT_FIRST; /* el evento no llega al catalogo */
+                    gn = 0;
+                }
                 if (ev.type == SDL_EVENT_KEY_DOWN) {
                     if (ev.key.key == SDLK_UP && gn > 0) {
                         games_selected = (games_selected - 1 + gn) % gn;
@@ -5747,10 +5958,10 @@ int main(void)
                         games_selected = (games_selected + 1) % gn;
                         play_ui_click();
                     } else if (ev.jhat.value == SDL_HAT_LEFT) {
-                        games_selected = cat_letter_jump(g_games, gn, games_selected, -1);
+                        games_selected = cat_letter_jump(g_games, gn, games_selected, -1); s_letter_until = SDL_GetTicks() + 700;
                         play_ui_click();
                     } else if (ev.jhat.value == SDL_HAT_RIGHT) {
-                        games_selected = cat_letter_jump(g_games, gn, games_selected, +1);
+                        games_selected = cat_letter_jump(g_games, gn, games_selected, +1); s_letter_until = SDL_GetTicks() + 700;
                         play_ui_click();
                     }
                 }
@@ -5765,6 +5976,12 @@ int main(void)
                         play_ui_click();
                     } else if (ev.jbutton.button == BTN_SDL_A) {
                         g_launch = true;
+                    } else if (ev.jbutton.button == BTN_SDL_X && !games_scan_running &&
+                               games_selected >= 0 && games_selected < gn) {
+                        safe_copy(s_del_path, g_games[games_selected].path, sizeof(s_del_path));
+                        safe_copy(s_del_title, g_games[games_selected].title, sizeof(s_del_title));
+                        s_del_crc = g_games[games_selected].crc;
+                        play_ui_click();
                     }
                 }
                 if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
@@ -5792,7 +6009,7 @@ int main(void)
                 } else if (s_shots_confirm) {
                     if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) {
                         if (ev.jbutton.button == BTN_SDL_A) {
-                            shots_delete_current();
+                            shots_delete_current(); toast(tr("Captura borrada", "Screenshot deleted"));
                             s_shots_confirm = false;
                             s_shots_hud_until = sh_now + 2000;
                             play_ui_click();
@@ -6420,19 +6637,24 @@ int main(void)
                         diag_msg_until = SDL_GetTicks() + 4000;
                     }
                 }
-                if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
-                    ev.jbutton.button == BTN_SDL_L1)
-                    sysinfo_page = (sysinfo_page + 1) % 2;
-                if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
-                    ev.jbutton.button == BTN_SDL_R1)
-                    sysinfo_page = (sysinfo_page + 1) % 2;
             }
             else if (state == STATE_UPDATE) {
                 if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
                     ev.jbutton.button == BTN_SDL_A) {
                     if (update_phase == UPD_CONFIRM)
                         update_phase = UPD_DOWNLOADING;
-                    else if (update_phase != UPD_DOWNLOADING)
+                    else if (update_phase == UPD_ERROR) {
+                        /* Reintentar: vuelve a comprobar desde cero */
+                        update_phase = UPD_CHECKING;
+                        if (s_notes_pid > 0) { kill(s_notes_pid, SIGKILL); waitpid(s_notes_pid, NULL, 0); s_notes_pid = -1; }
+                        s_notes_state = 0;
+                        s_notes_scroll = 0;
+                        update_checked = false;
+                        upd_check_frame_shown = false;
+                        upd_verify_dl_started = false;
+                        upd_progress = 0.0f;
+                    }
+                    else if (update_phase != UPD_DOWNLOADING && update_phase != UPD_VERIFYING)
                         state = STATE_MENU;
                 }
                 if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
@@ -6513,7 +6735,7 @@ int main(void)
                  * flash y draw_screen_corners, cuando el contenido de ESTE
                  * frame ya esta completamente dibujado y es valido. */
                 screenshot_capture_pending = true;
-                screenshot_flash_until = SDL_GetTicks() + 500;
+                screenshot_flash_until = SDL_GetTicks() + 500; toast(tr("Captura guardada", "Screenshot saved"));
             } else if (!combo_now) {
                 screenshot_combo_held = false;
             }
@@ -6538,6 +6760,7 @@ int main(void)
                 s_notes_scroll = 0;
                 update_checked = false;
                 upd_check_frame_shown = false;
+                upd_progress = 0.0f;
                 upd_verify_dl_started = false;
             } else if (action == ACTION_INFO) {
                 state = STATE_SYSINFO;
@@ -6548,7 +6771,6 @@ int main(void)
                 arexx_count = list_arexx_scripts(arexx_scripts, AREXX_MAX_SCRIPTS);
             } else if (action == ACTION_SETTINGS) {
                 state = STATE_SETTINGS;
-                settings_selected = 0;
             } else if (action == ACTION_SHOTS) {
                 state = STATE_SHOTS;
                 shots_scan();
@@ -6668,11 +6890,11 @@ int main(void)
             int hd = gl_hat_dir ? gl_hat_dir : stick_axis_prev;
             if (hd != gl_hold_dir) {
                 gl_hold_dir = hd;
-                gl_hold_next = now_ticks + 350;
+                gl_hold_next = gl_hold_t0 = now_ticks + 350;
             } else if (hd != 0 && now_ticks >= gl_hold_next) {
                 int ns = games_selected + hd;
                 if (ns >= 0 && ns < g_games_n) games_selected = ns;
-                gl_hold_next = now_ticks + 60;
+                gl_hold_next = now_ticks + (now_ticks - gl_hold_t0 < 1000 ? 60 : now_ticks - gl_hold_t0 < 2500 ? 35 : 20);
             }
         } else {
             gl_hold_dir = 0;
@@ -7036,7 +7258,7 @@ int main(void)
         }
 
 
-        draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+        draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
 
         /* Menú */
         {
@@ -7150,6 +7372,20 @@ int main(void)
                                             t_ny + (float)(t_nh - t_uh) - 1.0f, tx + t_w - t_pad - t_ux);
                     }
                 }
+                /* Ficha de rendimiento, a lo ancho de las dos columnas. */
+                {
+                    const int pp = g_cfg.perf_profile;
+                    const char *val = pp == 0 ? tr("Máximo", "Maximum") :
+                                      pp == 2 ? tr("Ahorro", "Battery saver") : tr("Equilibrado", "Balanced");
+                    float py = t_y0 + 2.0f * (t_h + t_gap), ph = 34.0f;
+                    float pw = 2.0f * t_w + t_gap;
+                    int vw = 0, vh = 0;
+                    TTF_GetStringSize(f_gsm, val, 0, &vw, &vh);
+                    float ty = py + (ph - (float)vh) / 2.0f;
+                    draw_rounded_rect_filled(ren, t_x0, py, pw, ph, 12.0f, g_theme.row_bg);
+                    draw_text(ren, f_gsm, tr("Rendimiento", "Performance"), t_lblc, t_x0 + t_pad, ty);
+                    draw_text_right(ren, f_gsm, val, g_theme.accent, t_x0 + pw - t_pad, ty);
+                }
             }
         }
         /* Pildora "Ultima partida", centrada, ancho ajustado al contenido.
@@ -7260,7 +7496,7 @@ int main(void)
         }
 
         } else if (state == STATE_SETTINGS || (state == STATE_CONFIRM && confirm_return_state == STATE_SETTINGS)) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 2, tr("Configuración", "Settings"));
 
             float settings_y0 = 64.0f;
@@ -7289,9 +7525,9 @@ int main(void)
                              SETTINGS_MENU_ITEMS[i][current_lang],
                              samba_enabled ? tr("Activado", "Enabled") : tr("Desactivado", "Disabled"));
                 } else if (i == 10) {
-                    snprintf(item_label, sizeof(item_label), "%s: %s",
+                    snprintf(item_label, sizeof(item_label), "%s: %dHz",
                              SETTINGS_MENU_ITEMS[i][current_lang],
-                             refresh_120hz ? "120Hz" : "60Hz");
+                             refresh_hz);
                 } else {
                     safe_copy(item_label, SETTINGS_MENU_ITEMS[i][current_lang], sizeof(item_label));
                 }
@@ -7492,7 +7728,7 @@ int main(void)
             }
 
         } else if (state == STATE_BRIGHTNESS_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Calibrado de pantalla", "Screen Calibration"));
 
             {
@@ -7564,84 +7800,57 @@ int main(void)
                        "[<>] Adjust  [X] Reset  [B] Apply  [A] Back"), s_version);
 
         } else if (state == STATE_PERF_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Rendimiento", "Performance"));
-            struct { const char *title[2]; const char *desc[2]; SDL_Texture *icon; } perf_opts[3] = {
-                {{"Rendimiento máximo", "Maximum performance"},
-                 {"CPU y GPU siempre a máxima\nfrecuencia. Mayor consumo.",
-                  "CPU and GPU always at max\nfrequency. Higher consumption."},
-                 perf_bolt_tex},
-                {{"Equilibrado", "Balanced"},
-                 {"CPU adaptativa, GPU a máxima\nfrecuencia. Buen balance.",
-                  "Adaptive CPU, max GPU\nfrequency. Good balance."},
-                 perf_scale_tex},
-                {{"Ahorro de batería", "Battery saver"},
-                 {"CPU y GPU a frecuencia\nminima. Mayor autonomia.",
-                  "CPU and GPU at minimum\nfrequency. Longer battery life."},
-                 perf_battery_tex},
-            };
-            float perf_item_h = 58.0f;
-            float perf_y0 = 66.0f + (372.0f - 3.0f * perf_item_h) / 2.0f;
-            float perf_w = 480.0f;
-            float perf_x = (SCREEN_W - perf_w) / 2.0f;
+            /* Tres fichas en columnas: x 20..620, 240 px de alto, hueco de 8 px. */
             {
-                float target_y = perf_y0 + perf_selected * perf_item_h;
-                perf_cursor_y = target_y;
-            }
-            for (int i = 0; i < 3; i++) {
-                float iy = perf_y0 + i * perf_item_h;
-                bool sel = (i == perf_selected);
-                SDL_Color titlec = sel ? c_menu_gold : c_menu_beige;
-                float pill_h2 = perf_item_h - 8.0f;
-                char desc_flat[128];
-                snprintf(desc_flat, sizeof(desc_flat), "%s", perf_opts[i].desc[current_lang]);
-                for (char *p = desc_flat; *p; p++) if (*p == '\n') *p = ' ';
-                int tw = 0, th = 0;
-                TTF_GetStringSize(f_ftr, perf_opts[i].title[current_lang], 0, &tw, &th);
-                if (perf_desc_cached_lang != current_lang) {
-                    for (int pj = 0; pj < 3; pj++) {
-                        char desc_flat_pj[128];
-                        snprintf(desc_flat_pj, sizeof(desc_flat_pj), "%s", perf_opts[pj].desc[current_lang]);
-                        for (char *p = desc_flat_pj; *p; p++) if (*p == '\n') *p = ' ';
-                        perf_desc_lines_cached[pj] = measure_text_wrapped(f_ftr, desc_flat_pj, perf_w - 30.0f, &perf_desc_max_line_w_cached[pj]);
+                SDL_Texture *const icons[3] = { perf_bolt_tex, perf_scale_tex, perf_battery_tex };
+                const char *const name[3][2] = {
+                    {"Máximo", "Maximum"}, {"Equilibrado", "Balanced"}, {"Ahorro", "Battery saver"} };
+                const char *const desc[3][3][2] = {
+                    { {"Máxima velocidad.", "Full speed."}, {"Mayor consumo", "Higher battery"}, {"de batería.", "consumption."} },
+                    { {"La CPU se adapta", "CPU adapts"}, {"a la carga.", "to the load."}, {"Buen balance.", "Good balance."} },
+                    { {"Mínima velocidad.", "Lowest speed."}, {"Mayor", "Longer battery"}, {"autonomía.", "life."} } };
+                const char *const cpu[3][2] = { {"Máx", "Max"}, {"Adaptativa", "Adaptive"}, {"Mín", "Min"} };
+                const char *const gpu[3][2] = { {"Máx", "Max"}, {"Máx", "Max"}, {"Mín", "Min"} };
+                const float cgap = 8.0f, cw = (600.0f - 2.0f * cgap) / 3.0f, ch = 240.0f, cy0 = 108.0f;
+                const SDL_Color dimc = cat_mix(g_theme.row_bg, g_theme.text_light, 0.60f);
+                const float fh = (float)TTF_GetFontHeight(f_ftr);
+                for (int i = 0; i < 3; i++) {
+                    const float x = 20.0f + (float)i * (cw + cgap), cx = x + cw / 2.0f;
+                    const bool sel = (i == perf_selected);
+                    const SDL_Color fg = sel ? g_theme.text_on_accent : g_theme.text_light;
+                    const SDL_Color sub = sel ? g_theme.text_on_accent : dimc;
+                    draw_rounded_rect_filled(ren, x, cy0, cw, ch, 12.0f, sel ? g_theme.accent : g_theme.row_bg);
+                    if (icons[i]) {
+                        const SDL_Color ic = sel ? g_theme.text_on_accent : g_theme.accent;
+                        SDL_FRect dst = { cx - 20.0f, cy0 + 22.0f, 40.0f, 40.0f };
+                        SDL_SetTextureColorMod(icons[i], ic.r, ic.g, ic.b);
+                        SDL_RenderTexture(ren, icons[i], NULL, &dst);
                     }
-                    perf_desc_cached_lang = current_lang;
+                    draw_text_centered(ren, f_title, name[i][current_lang], fg, cx,
+                                       cy0 + 86.0f - (float)TTF_GetFontHeight(f_title) / 2.0f);
+                    for (int k = 0; k < 3; k++)
+                        draw_text_centered(ren, f_ftr, desc[i][k][current_lang], sub, cx,
+                                           cy0 + 112.0f + (float)k * 17.0f - fh / 2.0f);
+                    draw_line(ren, x + 14.0f, cy0 + 168.0f, x + cw - 14.0f, cy0 + 168.0f, sub);
+                    draw_text(ren, f_ftr, "CPU", sub, x + 18.0f, cy0 + 186.0f - fh / 2.0f);
+                    draw_text_right(ren, f_ftr, cpu[i][current_lang], fg, x + cw - 18.0f, cy0 + 186.0f - fh / 2.0f);
+                    draw_text(ren, f_ftr, "GPU", sub, x + 18.0f, cy0 + 205.0f - fh / 2.0f);
+                    draw_text_right(ren, f_ftr, gpu[i][current_lang], fg, x + cw - 18.0f, cy0 + 205.0f - fh / 2.0f);
+                    if (i == g_cfg.perf_profile) {
+                        draw_rounded_rect_filled(ren, cx - 3.0f, cy0 + ch + 12.0f, 6.0f, 6.0f, 3.0f, g_theme.accent);
+                        draw_text_centered(ren, f_ftr, tr("En uso", "In use"), g_theme.accent, cx,
+                                           cy0 + ch + 30.0f - fh / 2.0f);
+                    }
                 }
-                float desc_max_line_w = perf_desc_max_line_w_cached[i];
-                int desc_line_count = perf_desc_lines_cached[i];
-                float content_w = (tw > desc_max_line_w) ? (float)tw : desc_max_line_w;
-                /* Geometria real: texto arranca en perf_x+38, pill arranca en perf_x-10 */
-                float text_left_pad = 38.0f - (-10.0f); /* = 48: desde el borde del pill hasta el texto */
-                float pill_w2 = text_left_pad + content_w + 14.0f; /* margen derecho */
-                if (pill_w2 > perf_w + 10.0f) pill_w2 = perf_w + 10.0f;
-                /* Alto real: icono ocupa iy..iy+24, texto ocupa iy..iy+20+desc_line_count*15 */
-                float icon_bottom = 24.0f;
-                float text_bottom = 20.0f + (float)desc_line_count * 15.0f;
-                float content_bottom = (icon_bottom > text_bottom) ? icon_bottom : text_bottom;
-                float pill_h3 = content_bottom + 16.0f;
-                float pill_top3 = iy - 8.0f;
-                float blk_h = 20.0f + (float)(desc_line_count > 0 ? desc_line_count - 1 : 0) * 15.0f
-                              + (float)TTF_GetFontHeight(f_ftr);
-                float ty0 = pill_top3 + (pill_h3 - blk_h) / 2.0f;
-                float icon_y3 = pill_top3 + (pill_h3 - 24.0f) / 2.0f;
-                if (sel) {
-                    draw_rounded_rect_filled(ren, perf_x - 10.0f, perf_cursor_y - 8.0f,
-                                     pill_w2, pill_h3, pill_h3 / 2.0f, c_menu_selbg);
-                }
-                if (perf_opts[i].icon) {
-                    SDL_SetTextureColorMod(perf_opts[i].icon, titlec.r, titlec.g, titlec.b);
-                    SDL_FRect icon_dst = {perf_x + 4.0f, icon_y3, 24.0f, 24.0f};
-                    SDL_RenderTexture(ren, perf_opts[i].icon, NULL, &icon_dst);
-                }
-                draw_text(ren, f_ftr, perf_opts[i].title[current_lang], titlec, perf_x + 38.0f, ty0);
-                draw_text_wrapped(ren, f_ftr, desc_flat, titlec, perf_x + 38.0f, ty0 + 20.0f, perf_w - 30.0f, 15.0f);
             }
             draw_line(ren, mx, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
             draw_footer(ren, f_ftr,
                 tr("[DPAD] Elegir  [B] Aplicar  [A] Volver", "[DPAD] Choose  [B] Apply  [A] Back"), s_version);
 
         } else if (state == STATE_THEME_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Tema", "Theme"));
             float theme_item_h = 40.0f;
             float theme_y0 = 64.0f;
@@ -7697,7 +7906,7 @@ int main(void)
                 games_pt_idx = -1;
                 cover_reset();
             }
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 2, tr("Catálogo Amiga", "Amiga Catalog"));
             const float g_item_h = 35.0f, g_y0 = 64.0f;
             const float g_lx = mx - 10.0f, g_list_w = 286.0f;
@@ -7913,14 +8122,56 @@ int main(void)
                           c3_y + (c3_h - (float)TTF_GetFontHeight(f_ttl)) / 2.0f);
             }
             draw_line(ren, mx, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
-            draw_footer(ren, f_ftr,
-                tr("[B] Lanzar  [DPAD] Navegar  [L1/R1] Pagina  [A] Volver",
-                   "[B] Launch  [DPAD] Navigate  [L1/R1] Page  [A] Back"), s_version);
+            /* Letra grande al saltar con izquierda/derecha */
+            if (SDL_GetTicks() < s_letter_until && games_selected >= 0 && games_selected < g_games_n) {
+                static TTF_Font *f_big = NULL;
+                if (!f_big) f_big = TTF_OpenFont(FONT_PATH_BOLD, 56.0f);
+                if (f_big) {
+                    int ch = (unsigned char)g_games[games_selected].title[0];
+                    char s[2] = { (char)(ch < 128 && SDL_isalpha(ch) ? SDL_toupper(ch) : '#'), '\0' };
+                    int w = 0, hh = 0;
+                    TTF_GetStringSize(f_big, s, 0, &w, &hh);
+                    draw_rounded_rect_filled(ren, (SCREEN_W - 96.0f) / 2.0f, 192.0f, 96.0f, 96.0f, 12.0f, g_theme.row_bg);
+                    /* Centrar la letra dibujada, no la caja de linea */
+                    float lx = (SCREEN_W - (float)w) / 2.0f, ly = 240.0f - (float)hh / 2.0f;
+                    int x0, x1, y0, y1, adv;
+                    if (TTF_GetGlyphMetrics(f_big, (Uint32)s[0], &x0, &x1, &y0, &y1, &adv)) {
+                        lx = SCREEN_W / 2.0f - (float)(x0 + x1) / 2.0f;
+                        ly = 240.0f - ((float)TTF_GetFontAscent(f_big) - (float)(y0 + y1) / 2.0f);
+                    }
+                    draw_text(ren, f_big, s, g_theme.accent, lx, ly);
+                }
+            }
+            if (s_del_path[0]) {
+                SDL_FRect shade = { 0.0f, 58.0f, (float)SCREEN_W, 376.0f };
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 170);
+                SDL_RenderFillRect(ren, &shade);
+                /* Ancho segun el texto mas largo; lineas centradas */
+                const char *l1 = tr("¿Borrar este título?", "Delete this title?");
+                const char *l3 = tr("Se borran el fichero, la carátula, las partidas y el tiempo jugado.",
+                                    "Deletes the file, cover art, saves and play time.");
+                int w1 = 0, w2 = 0, w3 = 0, th = 0;
+                TTF_GetStringSize(f_ftr, l1, 0, &w1, &th);
+                TTF_GetStringSize(f_ftr, s_del_title, 0, &w2, &th);
+                TTF_GetStringSize(f_ftr, l3, 0, &w3, &th);
+                float tw = (float)SDL_max(w1, SDL_max(w2, w3));
+                if (tw > 560.0f) tw = 560.0f;
+                float bw = tw + 40.0f, bx = (SCREEN_W - bw) / 2.0f;
+                float t2 = (float)w2 < tw ? (float)w2 : tw;
+                draw_rounded_rect_filled(ren, bx, 176.0f, bw, 128.0f, 12.0f, g_theme.row_bg);
+                draw_text(ren, f_ftr, l1, g_theme.accent, (SCREEN_W - (float)w1) / 2.0f, 194.0f);
+                draw_text_truncated(ren, f_ftr, s_del_title, g_theme.text_light, (SCREEN_W - t2) / 2.0f, 230.0f, tw);
+                draw_text(ren, f_ftr, l3, g_theme.text_light, (SCREEN_W - (float)w3) / 2.0f, 268.0f);
+            }
+            draw_footer(ren, f_ftr, s_del_path[0] ? tr("[B] Borrar  [A] Cancelar", "[B] Delete  [A] Cancel") :
+                tr("[B] Lanzar  [X] Borrar  [DPAD] Navegar  [L1/R1] Pagina  [A] Volver",
+                   "[B] Launch  [X] Delete  [DPAD] Navigate  [L1/R1] Page  [A] Back"), s_version);
 
         } else if (state == STATE_BLUETOOTH_CONFIG) {
             SDL_Color c_bt_card    = c_selbg;
             SDL_Color c_bt_dim     = {90, 84, 66, 255};
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Bluetooth", "Bluetooth"));
             {
                 float toggle_y = 64.0f;
@@ -8060,7 +8311,7 @@ int main(void)
             draw_footer(ren, f_ftr,
                 tr("[DPAD] Elegir  [B] Conectar  [SELECT] Activar  [A] Volver", "[DPAD] Choose  [B] Connect  [SELECT] Toggle  [A] Back"), s_version);
         } else if (state == STATE_TIMEZONE_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Zona horaria", "Time Zone"));
 
             float tz_y0 = 60.0f;
@@ -8133,7 +8384,7 @@ int main(void)
                 tr("[B] Aplicar  [A] Volver  [L1/R1] Salto x5", "[B] Apply  [A] Back  [L1/R1] Jump x5"), s_version);
 
         } else if (state == STATE_SCREENDIM_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Ahorro de pantalla", "Screen Dimming"));
 
             float dim_y0 = 70.0f;
@@ -8198,7 +8449,7 @@ int main(void)
                 tr("[B] Guardar  [A] Volver", "[B] Save  [A] Back"), s_version);
 
         } else if (state == STATE_BACKUP_MENU) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Copia de seguridad", "Backup"));
             float bkm_y0 = 64.0f;
             float bkm_item_h = 34.0f;
@@ -8244,7 +8495,7 @@ int main(void)
             draw_footer(ren, f_ftr, tr("[B] Seleccionar  [A] Volver", "[B] Select  [A] Back"), s_version);
 
         } else if (state == STATE_BACKUP_LIST || (state == STATE_CONFIRM && confirm_return_state == STATE_BACKUP_LIST)) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 4, tr("Restaurar copia", "Restore Backup"));
             float bkl_y0 = 64.0f;
             float bkl_item_h = 26.0f;
@@ -8304,7 +8555,7 @@ int main(void)
             }
 
         } else if (state == STATE_AREXX_LIST) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 2, tr("ARexx Scripts", "ARexx Scripts"));
             float arx_y0 = 64.0f;
             float arx_item_h = 34.0f;
@@ -8397,7 +8648,7 @@ int main(void)
                     arxr_scroll_next_tick = 0;
                 }
             }
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Ejecutando Script", "Running Script"));
             draw_text(ren, f_ftr, arexx_scripts[arexx_selected].filename, c_menu_selbg, mx, 60.0f);
             if (arexx_still_running) {
@@ -8525,7 +8776,7 @@ int main(void)
                 draw_footer(ren, f_ftr, tr("[A] Volver", "[A] Back"), s_version);
 
         } else if (state == STATE_WIFI_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("Red inalámbrica", "Wireless Network"));
 
             float wifi_y0 = 64.0f;
@@ -8608,7 +8859,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
                 s_version);
 
         } else if (state == STATE_LED_CONFIG) {
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 3, tr("LEDs RGB analógicos", "Analog Stick LEDs"));
 
             static const char *LED_SLIDER_LABELS[][2] = {
@@ -8708,7 +8959,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             draw_text(ren, f_ftr,
                 wifi_field_selected == 0 ? "SSID" : tr("CONTRASEÑA", "PASSWORD"),
                 c_green, mx, 20.0f);
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
 
             draw_rect_filled(ren, mx, 56.0f, SCREEN_W - 40.0f, 30.0f, c_selbg);
             SDL_Color c_kb_val = c_menu_gold;
@@ -8772,7 +9023,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
 
         } else if (state == STATE_DEVMODE || (state == STATE_CONFIRM && confirm_return_state == STATE_DEVMODE)) {
             /* Titulo pequeño arriba a la izquierda */
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, mx, 25.0f, 2, tr("Modo Desarrollador", "Dev Mode"));
 
             /* Menú (columna izquierda), mismo estilo que el menu principal */
@@ -8922,172 +9173,135 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             }
 
         } else if (state == STATE_SYSINFO) {
-            /* ── Layout: cuadrícula 2 columnas × 3 bloques ──────────────────
-             *  Pantalla: 640×480, margen 20px, separador vertical en x=330
-             *  Bloques apilados verticalmente: header(44) + 3×bloques(~128) + footer(42)
-             *  Col izq: x=20..330  Col der: x=348..620
-             *  Cada bloque: título(14) + guiones(10) + N filas×(label+valor, 18px)
-             */
-            SDL_Color c_red = g_theme.alert;
+            /* Una sola pagina: 3 secciones, filas de 19 px. */
             SDL_Color c_row_bg = g_theme.row_bg;
             SDL_Color c_si_title = c_selbg;
             int si_row_idx = 0;
+            const float SI_W = 418.0f;
+            const float SI_X = (SCREEN_W - SI_W) / 2.0f;
+            const float SI_R = SI_X + SI_W;
+            const float SI_ROW_H = 19.0f;
 
-            /* Constantes de layout sysinfo: 1 columna ancha, 3 bloques por pagina */
-            const float SI_CW_L  = 420.0f;  /* ancho de fila (label...valor) */
-            const float SI_CW_R  = 420.0f;
-            const float SI_MX    = (SCREEN_W - SI_CW_L) / 2.0f;   /* centrado horizontal */
-            const float SI_RX    = SI_MX;
-            const float SI_ROW_H = 19.0f;   /* altura de fila label+valor */
-            const float SI_BLK_H = 130.0f;  /* altura de cada bloque, 3 bloques por pagina */
-            const float SI_Y0    = 54.0f;   /* Y inicio primer bloque */
-            const float SI_SEP_H1 = SI_Y0 + SI_BLK_H;
-            const float SI_SEP_H2 = SI_Y0 + SI_BLK_H * 2;
-
-            /* Título y separador superior: siempre en el margen fijo, no en SI_MX centrado */
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, 20.0f, 25.0f, 2, tr("Diagnóstico del sistema", "System Diagnostics"));
 
-            /* Indicador de pagina: encima del footer, alineado a la derecha */
-            {
-                char page_ind[16];
-                snprintf(page_ind, sizeof(page_ind), "%d/2", sysinfo_page + 1);
-                draw_text_right(ren, f_ftr, page_ind, c_dkgreen, SCREEN_W - 20.0f, 418.0f);
-            }
-
-/* Macro auxiliar: título de bloque */
-#define SI_BLOCK_TITLE(xpos, ypos, title) do { \
-    draw_text(ren, f_ftr, title, c_si_title, (xpos), (ypos)); \
+#define SI_SECTION(ytitle, title) do { \
+    draw_text(ren, f_ftr, (title), c_si_title, SI_X, (ytitle)); \
+    draw_line(ren, SI_X, (ytitle) + 17.0f, SI_R, (ytitle) + 17.0f, c_row_bg); \
+    si_row_idx = 0; \
 } while(0)
 
-/* Macro fila: fondo alterno (zebra) + etiqueta + valor alineado a col_right */
-#define SI_ROW(xpos, ypos, col_right, lbl, val) do { \
-    float _row_top = (ypos) - 2.0f; \
-    if (si_row_idx % 2 == 0) \
-        draw_rounded_rect_filled(ren, (xpos) - 10.0f, _row_top, (col_right) - (xpos) + 20.0f, SI_ROW_H, SI_ROW_H / 2.0f, c_row_bg); \
-    si_row_idx++; \
-    { int _th = 0, _tw0 = 0; TTF_GetStringSize(f_ftr, (lbl), 0, &_tw0, &_th); \
-      float _text_y = _row_top + (SI_ROW_H - (float)_th) / 2.0f + 1.0f; \
-      draw_text(ren, f_ftr,  (lbl), c_gray,  (xpos),       _text_y); \
-      draw_text_right(ren, f_ftr, (val), c_white, (col_right), _text_y); } \
-} while(0)
-
-/* Macro fila con barra: etiqueta, barra, valor */
-#define SI_ROW_BAR(xpos, ypos, col_right, lbl, val, pct) do { \
-    float _row_top = (ypos) - 2.0f; \
-    if (si_row_idx % 2 == 0) \
-        draw_rounded_rect_filled(ren, (xpos) - 10.0f, _row_top, (col_right) - (xpos) + 20.0f, SI_ROW_H, SI_ROW_H / 2.0f, c_row_bg); \
-    si_row_idx++; \
-    { int _fw = 0, _fh = 0; \
-      TTF_GetStringSize(f_ftr, (val), 0, &_fw, &_fh); \
-      float _text_y = _row_top + (SI_ROW_H - (float)_fh) / 2.0f + 1.0f; \
-      draw_text(ren, f_ftr, (lbl), c_gray, (xpos), _text_y); \
-      draw_text(ren, f_ftr, (val), c_white, (col_right) - (float)_fw, _text_y); \
-      float _bw = 60.0f; \
-      float _bh = 6.0f; \
-      float _bar_right = (col_right) - (float)_fw - 10.0f; \
-      float _bar_y = _text_y + ((float)_fh - _bh) / 2.0f; \
-      SDL_Color _c_bar_bg = g_theme.row_bg; \
-      SDL_Color _c_bar_fill = c_selbg; \
-      draw_bar_rounded(ren, _bar_right - _bw, _bar_y, _bw, _bh, (pct) / 100.0f, _c_bar_bg, _c_bar_fill); \
+/* Fila: zebra, etiqueta, valor a la derecha, barra opcional (pct >= 0) y
+ * sufijo opcional en color de acento. */
+#define SI_ROW(ypos, lbl, val, pct, hi) do { \
+    float _top = (ypos); \
+    int _shade = (si_row_idx++ % 2 == 0); \
+    int _tw = 0, _th = 0, _hw = 0, _hh = 0; \
+    if (_shade) \
+        draw_rounded_rect_filled(ren, SI_X - 10.0f, _top, SI_W + 20.0f, SI_ROW_H, SI_ROW_H / 2.0f, c_row_bg); \
+    TTF_GetStringSize(f_ftr, (val), 0, &_tw, &_th); \
+    float _ty = _top + (SI_ROW_H - (float)_th) / 2.0f + 1.0f; \
+    if ((hi)[0]) { \
+        TTF_GetStringSize(f_ftr, (hi), 0, &_hw, &_hh); \
+        draw_text_right(ren, f_ftr, (hi), c_selbg, SI_R, _ty); \
     } \
+    draw_text(ren, f_ftr, (lbl), c_gray, SI_X, _ty); \
+    draw_text_right(ren, f_ftr, (val), c_white, SI_R - (float)_hw, _ty); \
+    if ((pct) >= 0) \
+        draw_bar_rounded(ren, SI_R - (float)_hw - (float)_tw - 70.0f, _ty + ((float)_th - 6.0f) / 2.0f, 60.0f, 6.0f, (pct) / 100.0f, _shade ? g_theme.bg : g_theme.row_bg, c_selbg); \
 } while(0)
 
-            float y = SI_Y0 + 2.0f;
-            si_row_idx = 0;
-            if (sysinfo_page == 0) {
-            /* ── BLOQUE 1: SISTEMA ───────────────────────────────────── */
-            SI_BLOCK_TITLE(SI_MX, y, tr("SISTEMA", "SYSTEM"));
-            y += 28.0f;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, tr("Version OS", "OS Version"),       s_version);       y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "Kernel",       s_kernel);        y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, tr("Arquitectura", "Architecture"), "aarch64");       y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, tr("Compilación", "Build"),        sysinfo_build);   y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "Hostname",     "armiga");
-            }
+            char v[128], hi[24], bat[24] = "--";
+            float y;
 
-            /* ── BLOQUE 2: METRICAS ────────────────────────────────────── */
-            if (sysinfo_page == 0) {
-            y = SI_SEP_H1 + 4.0f;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_RX, y, tr("MÉTRICAS", "METRICS"));
-            y += 28.0f;
+            SI_SECTION(80.0f, tr("SISTEMA Y MÉTRICAS", "SYSTEM & METRICS"));
+            y = 106.0f;
+            snprintf(v, sizeof(v), "%s · #%s", s_version, s_build_number);
+            SI_ROW(y, tr("SO / Compilación", "OS / Build"), v, -1, ""); y += SI_ROW_H;
+            SI_ROW(y, "Kernel", s_kernel, -1, ""); y += SI_ROW_H;
             {
-                SI_ROW_BAR(SI_RX, y, SI_RX + SI_CW_R, tr("Carga CPU", "CPU Load"),  sysinfo_cpu_usage, sysinfo_cpu_pct); y += SI_ROW_H;
-                SI_ROW_BAR(SI_RX, y, SI_RX + SI_CW_R, tr("Uso de RAM", "RAM Usage"),  dev_ram,           sysinfo_ram_pct);  y += SI_ROW_H;
-                SI_ROW_BAR(SI_RX, y, SI_RX + SI_CW_R, tr("Temp CPU", "CPU Temp"), sysinfo_temp,      sysinfo_temp_pct); y += SI_ROW_H;
-                SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "Uptime",   dev_uptime);                          y += SI_ROW_H;
-                SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "Load Avg", sysinfo_loadavg);
+                int khz = 0;
+                read_sysfs_int("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", &khz);
+                snprintf(v, sizeof(v), "Cortex-A53 @ %.2fGHz (%s)", khz > 0 ? khz / 1000000.0f : 1.42f, g_cfg.perf_profile == 0 ? tr("Máximo", "Maximum") :
+                         g_cfg.perf_profile == 2 ? tr("Ahorro", "Battery saver") : tr("Equilibrado", "Balanced"));
             }
-            }
-
-            /* ── BLOQUE 3: VOLUMENES ───────────────────────────── */
-            if (sysinfo_page == 0) {
-            y = SI_SEP_H2 + 4.0f;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_MX, y, tr("VOLÚMENES", "VOLUMES"));
-            y += 28.0f;
+            SI_ROW(y, "CPU", v, -1, ""); y += SI_ROW_H;
             {
-                SI_ROW_BAR(SI_MX, y, SI_MX + SI_CW_L, tr("DH0: (Sistema)", "DH0: (System)"), sysinfo_disk_root, sysinfo_disk_root_pct); y += SI_ROW_H;
-                SI_ROW_BAR(SI_MX, y, SI_MX + SI_CW_L, tr("DH1: (Datos)", "DH1: (Data)"),   sysinfo_disk_data, sysinfo_disk_data_pct); y += SI_ROW_H;
-                SI_ROW(SI_MX, y, SI_MX + SI_CW_L, tr("Espacio disponible", "Free space"), sysinfo_data_free_str);
+                float l1 = 0, l5 = 0, l15 = 0;
+                if (sscanf(sysinfo_loadavg, "%f %f %f", &l1, &l5, &l15) == 3)
+                    snprintf(v, sizeof(v), "%s (%.2f · %.2f · %.2f) · ", sysinfo_cpu_usage, l1, l5, l15);
+                else
+                    snprintf(v, sizeof(v), "%s · ", sysinfo_cpu_usage);
+                if (strcmp(sysinfo_temp, "--") != 0)
+                    snprintf(hi, sizeof(hi), "%.1f °C", atof(sysinfo_temp));
+                else
+                    snprintf(hi, sizeof(hi), "--");
             }
+            SI_ROW(y, tr("Carga / Temp", "Load / Temp"), v, -1, hi); y += SI_ROW_H;
+            {
+                long used = 0, total = 0;
+                if (sscanf(dev_ram, "%ld/%ld", &used, &total) == 2)
+                    snprintf(v, sizeof(v), "%ld / %ld MB (%d%%)", used, total, (int)sysinfo_ram_pct);
+                else
+                    snprintf(v, sizeof(v), "--");
+            }
+            SI_ROW(y, "RAM", v, (int)sysinfo_ram_pct, ""); y += SI_ROW_H;
+            {
+                read_sysfs_str("/sys/class/power_supply/battery/status", bat, sizeof(bat));
+                const char *st = bat;
+                if (!strcmp(bat, "Charging"))         st = tr("Cargando", "Charging");
+                else if (!strcmp(bat, "Discharging")) st = tr("Descargando", "Discharging");
+                else if (!strcmp(bat, "Full"))        st = tr("Completa", "Full");
+                snprintf(v, sizeof(v), "%s · %s", dev_uptime, st);
+            }
+            SI_ROW(y, tr("Encendido / Energía", "Uptime / Power"), v, -1, "");
+
+            SI_SECTION(231.0f, tr("PANTALLA Y EMULACIÓN", "DISPLAY & EMULATION"));
+            y = 257.0f;
+            snprintf(v, sizeof(v), "640x480 @ %dHz (%s)", refresh_hz,
+                     (refresh_hz == 50 || refresh_hz == 100) ? "PAL" : "NTSC");
+            SI_ROW(y, tr("Salida", "Output"), v, -1, ""); y += SI_ROW_H;
+            snprintf(v, sizeof(v), "Mali-G31 · Mesa %s (Panfrost)", s_mesa);
+            SI_ROW(y, tr("Gráficos", "Graphics"), v, -1, ""); y += SI_ROW_H;
+            snprintf(v, sizeof(v), "RetroArch %s", s_retroarch);
+            SI_ROW(y, tr("Interfaz", "Frontend"), v, -1, "");
+
+            SI_SECTION(324.0f, tr("ALMACENAMIENTO Y RED", "STORAGE & NETWORK"));
+            y = 350.0f;
+            SI_ROW(y, tr("DH0: Sistema", "DH0: System"), "SquashFS (RO)", -1, ""); y += SI_ROW_H;
+            {
+                unsigned long long used = 0, total = 0;
+                int data_pct = -1;
+                if (sscanf(sysinfo_disk_data, "%llu/%llu", &used, &total) == 2 && total > 0) {
+                    snprintf(v, sizeof(v), tr("%.1f / %.1f GB libres (microSD)", "%.1f / %.1f GB free (microSD)"),
+                             (total - used) / 1024.0, total / 1024.0);
+                    data_pct = (int)(100 * used / total);
+                } else {
+                    snprintf(v, sizeof(v), "--");
+                }
+                SI_ROW(y, tr("DH1: Datos", "DH1: Data"), v, data_pct, ""); y += SI_ROW_H;
+            }
+            {
+                int dbm = 0, sig = -1;
+                if (!status_wifi_up)
+                    snprintf(v, sizeof(v), "%s", tr("Desconectado", "Disconnected"));
+                else if (sscanf(sysinfo_wifi_sig, "%d", &dbm) == 1) {
+                    snprintf(v, sizeof(v), "%s · %s (%d dBm)", tr("Conectado", "Connected"), dev_ip, dbm);
+                    sig = (int)sysinfo_wifi_pct;
+                } else
+                    snprintf(v, sizeof(v), "%s · %s", tr("Conectado", "Connected"), dev_ip);
+                SI_ROW(y, "Wi-Fi / SSH", v, sig, "");
             }
 
-            /* ── BLOQUE 1: ESPECIFICACIONES ──────────────────────────────── */
-            if (sysinfo_page == 1) {
-            y = SI_Y0 + 2.0f;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_RX, y, tr("ESPECIFICACIONES", "SPECIFICATIONS"));
-            y += 28.0f;
-            char sysinfo_cpu[32];
-            int sysinfo_cpu_freq = 0;
-            read_sysfs_int("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", &sysinfo_cpu_freq);
-            snprintf(sysinfo_cpu, sizeof(sysinfo_cpu), "Cortex-A53 @%.2fGHz",
-                     sysinfo_cpu_freq > 0 ? sysinfo_cpu_freq / 1000000.0f : 1.42f);
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, "CPU",           sysinfo_cpu); y += SI_ROW_H;
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, "GPU",           "Mali-G31 (Panfrost)"); y += SI_ROW_H;
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, "RAM",           "1 GB LPDDR4");         y += SI_ROW_H;
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, tr("Almacenamiento", "Storage"),"microSD");              y += SI_ROW_H;
-            char sysinfo_resolution[24];
-            snprintf(sysinfo_resolution, sizeof(sysinfo_resolution), "640x480 @ %dHz", refresh_120hz ? 120 : 60);
-            SI_ROW(SI_RX, y, SI_RX + SI_CW_R, tr("Resolución", "Resolution"),    sysinfo_resolution);
-            }
-
-            /* ── BLOQUE 3 IZQ: SOFTWARE ──────────────────────────────────── */
-            if (sysinfo_page == 1) {
-            y = SI_SEP_H1 + 4.0f;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_MX, y, tr("MOTOR DE EMULACIÓN", "EMULATION ENGINE"));
-            y += 28.0f;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "RetroArch", s_retroarch); y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "Mesa",      s_mesa);      y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "SDL3",      s_sdl3);      y += SI_ROW_H;
-            SI_ROW(SI_MX, y, SI_MX + SI_CW_L, "puae2021_libretro.so", s_puae_core); y += SI_ROW_H;
-            }
-
-            /* ── BLOQUE 3 DER: RED ───────────────────────────────────────── */
-            if (sysinfo_page == 1) {
-            y = SI_SEP_H2 + 4.0f - SI_ROW_H;
-            si_row_idx = 0;
-            SI_BLOCK_TITLE(SI_RX, y, tr("CONECTIVIDAD", "CONNECTIVITY"));
-            y += 28.0f;
-            SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "IP",          dev_ip);          y += SI_ROW_H;
-            SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "WiFi",        status_wifi_up ? tr("Conectado", "Connected") : tr("Desconectado", "Disconnected")); y += SI_ROW_H;
-            SI_ROW_BAR(SI_RX, y, SI_RX + SI_CW_R, tr("Intensidad", "Signal"),  sysinfo_wifi_sig, sysinfo_wifi_pct >= 0 ? sysinfo_wifi_pct : 0); y += SI_ROW_H;
-            SI_ROW    (SI_RX, y, SI_RX + SI_CW_R, "MAC",         sysinfo_mac);
-            }
-
-#undef SI_BLOCK_TITLE
+#undef SI_SECTION
 #undef SI_ROW
-#undef SI_ROW_BAR
 
             /* Barra inferior */
             draw_line(ren, mx, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
-            draw_footer(ren, f_ftr, tr("[B] Informe  [A] Volver  [L1/R1] Pagina", "[B] Report  [A] Back  [L1/R1] Page"), s_version);
+            draw_footer(ren, f_ftr, tr("[B] Informe  [A] Volver", "[B] Export Report  [A] Back"), s_version);
         } else if (state == STATE_UPDATE) {
             const float UX = 20.0f;
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, UX, 25.0f, 2, tr("Actualización de sistema", "System Update"));
 
             /* Versión actual: ficha como las del menú principal */
@@ -9248,6 +9462,8 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             draw_line(ren, UX, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
             if (update_phase == UPD_CONFIRM)
                 draw_footer(ren, f_ftr, tr("[B] Descargar e instalar  [A] Cancelar", "[B] Download and install  [A] Cancel"), s_version);
+            else if (update_phase == UPD_ERROR)
+                draw_footer(ren, f_ftr, tr("[B] Reintentar  [A] Volver", "[B] Retry  [A] Back"), s_version);
             else if (update_phase != UPD_DOWNLOADING)
                 draw_footer(ren, f_ftr, tr("[A] Volver", "[A] Back"), s_version);
             else
@@ -9258,48 +9474,60 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             const float SX = 20.0f;
             const bool sh_has = (s_shots_n > 0);
             SDL_Texture *sh_cur = sh_has ? shots_tex(ren, s_shots_cur) : NULL;
-            SDL_Texture *sh_old = NULL;
-            float sh_p = 1.0f;
-            const float sh_dir = (float)s_shots_anim_dir;
             if (s_shots_anim) {
-                float lin = (float)(now_ticks - s_shots_anim_t0) / (float)SHOTS_ANIM_MS;
-                if (lin >= 1.0f) {
+                /* Muelle con amortiguamiento critico (solucion exacta) */
+                Uint64 t = SDL_GetTicksNS();
+                float dt = s_shots_anim_ns ? (float)(t - s_shots_anim_ns) * 1e-9f : 1.0f / 60.0f;
+                if (dt > 0.05f) dt = 0.05f;
+                s_shots_anim_ns = t;
+                float k = s_shots_vel + SHOTS_SPRING_W * s_shots_off;
+                float e = SDL_expf(-SHOTS_SPRING_W * dt);
+                s_shots_off = (s_shots_off + k * dt) * e;
+                s_shots_vel = (s_shots_vel - SHOTS_SPRING_W * k * dt) * e;
+                if (SDL_fabsf(s_shots_off) < 0.002f && SDL_fabsf(s_shots_vel) < 0.05f) {
                     s_shots_anim = false;
-                } else {
-                    float inv = 1.0f - (lin < 0.0f ? 0.0f : lin);
-                    sh_p = 1.0f - inv * inv * inv;
-                    sh_old = shots_tex(ren, s_shots_anim_from);
+                    s_shots_off = 0.0f;
+                    s_shots_vel = 0.0f;
                 }
             }
             /* Precarga de las vecinas con la pantalla quieta (una por fotograma) */
-            if (sh_has && !s_shots_anim && !s_shots_confirm) {
-                if (s_shots_cur + 1 < s_shots_n && !shots_cached(s_shots_cur + 1))
-                    (void)shots_tex(ren, s_shots_cur + 1);
-                else if (s_shots_cur > 0 && !shots_cached(s_shots_cur - 1))
-                    (void)shots_tex(ren, s_shots_cur - 1);
+            if (sh_has && SDL_fabsf(s_shots_off) < 0.02f && !s_shots_confirm) {
+                int nx = (s_shots_cur + 1) % s_shots_n;
+                int pv = (s_shots_cur + s_shots_n - 1) % s_shots_n;
+                if (!shots_cached(nx)) (void)shots_tex(ren, nx);
+                else if (!shots_cached(pv)) (void)shots_tex(ren, pv);
             }
 
             if (!s_shots_full) {
                 const float IX = 120.0f, IY = 63.0f, IW = 400.0f, IH = 300.0f;
                 const float TY = 377.0f, TH = 50.0f, TW = 600.0f;
-                draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+                draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
                 draw_active_dash_breadcrumbs(ren, f_gcr, SX, 25.0f, 2, tr("Capturas", "Screenshots"));
                 draw_rounded_rect_filled(ren, IX - 4.0f, IY - 4.0f, IW + 8.0f, IH + 8.0f, 8.0f, g_theme.row_bg);
                 if (sh_has) {
-                    if (sh_old) {
-                        shots_blit(ren, sh_old, IX, IY, IW, IH, -sh_dir * IW * sh_p);
-                        shots_blit(ren, sh_cur, IX, IY, IW, IH, sh_dir * IW * (1.0f - sh_p));
-                    } else {
-                        shots_blit(ren, sh_cur, IX, IY, IW, IH, 0.0f);
-                    }
-                    if (!sh_cur && !sh_old)
+                    shots_draw(ren, IX, IY, IW, IH);
+                    if (!sh_cur)
                         draw_text(ren, f_ftr, tr("No se pudo abrir la imagen.", "Could not open the image."), c_gray, IX + 12.0f, IY + 12.0f);
                     if (s_shots_n > 1) {
                         draw_text(ren, f_title, "<", g_theme.accent, 84.0f, IY + IH / 2.0f - 14.0f);
                         draw_text(ren, f_title, ">", g_theme.accent, 544.0f, IY + IH / 2.0f - 14.0f);
                     }
                 } else {
-                    draw_text(ren, f_ftr, tr("No hay capturas de RetroArch.", "No RetroArch screenshots."), c_gray, IX + 12.0f, IY + 12.0f);
+                    /* Estado vacio: icono, texto y ayuda, centrados */
+                    static SDL_Texture *ic = NULL;
+                    if (!ic) ic = IMG_LoadTexture(ren, "/usr/share/armiga/icons/photo.png");
+                    if (ic) {
+                        SDL_SetTextureColorMod(ic, g_theme.accent.r, g_theme.accent.g, g_theme.accent.b);
+                        SDL_FRect d = { IX + (IW - 64.0f) / 2.0f, IY + 86.0f, 64.0f, 64.0f };
+                        SDL_RenderTexture(ren, ic, NULL, &d);
+                    }
+                    const char *l1 = tr("No hay capturas de RetroArch.", "No RetroArch screenshots.");
+                    const char *l2 = tr("Pulsa MODE+L1 en un juego para capturar.", "Press MODE+L1 in a game to take one.");
+                    int w1 = 0, w2 = 0, th = 0;
+                    TTF_GetStringSize(f_ftr, l1, 0, &w1, &th);
+                    TTF_GetStringSize(f_ftr, l2, 0, &w2, &th);
+                    draw_text(ren, f_ftr, l1, g_theme.text_light, IX + (IW - (float)w1) / 2.0f, IY + 170.0f);
+                    draw_text(ren, f_ftr, l2, c_gray, IX + (IW - (float)w2) / 2.0f, IY + 194.0f);
                 }
 
                 draw_rounded_rect_filled(ren, SX, TY, TW, TH, 12.0f, g_theme.row_bg);
@@ -9347,12 +9575,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
                 SDL_FRect sh_full = { 0.0f, 0.0f, (float)SCREEN_W, 480.0f };
                 SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
                 SDL_RenderFillRect(ren, &sh_full);
-                if (sh_old) {
-                    shots_blit(ren, sh_old, 0.0f, 0.0f, (float)SCREEN_W, 480.0f, -sh_dir * (float)SCREEN_W * sh_p);
-                    shots_blit(ren, sh_cur, 0.0f, 0.0f, (float)SCREEN_W, 480.0f, sh_dir * (float)SCREEN_W * (1.0f - sh_p));
-                } else {
-                    shots_blit(ren, sh_cur, 0.0f, 0.0f, (float)SCREEN_W, 480.0f, 0.0f);
-                }
+                if (sh_has) shots_draw(ren, 0.0f, 0.0f, (float)SCREEN_W, 480.0f);
                 if (sh_has && now_ticks < s_shots_hud_until) {
                     char pos[24];
                     snprintf(pos, sizeof(pos), "%d / %d", s_shots_cur + 1, s_shots_n);
@@ -9377,7 +9600,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
         }
         else if (state == STATE_CONTROLLER_TEST) {
             const float CX = 20.0f;
-            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, ssh_icon_tex, update_badge_tex);
+            draw_statusbar(ren, f_status_bold, status_time, status_wifi_up, status_battery, status_bt_up, bg_update_available, wifi_icon_tex, battery_icon_tex, bt_icon_tex, update_badge_tex);
             draw_active_dash_breadcrumbs(ren, f_gcr, CX, 25.0f, 3, tr("Test de mando", "Controller Test"));
 
             if (!joy) {
@@ -9578,10 +9801,11 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             float bar_w = px + pw - 16.0f - bar_x;
             float bar_h = 10.0f;
             float bar_y = py + (ph - bar_h) / 2.0f;
-            float vfrac = volume_pct / 100.0f;
+            float vfrac = bar_smooth(&s_vol_shown, &s_vol_t, volume_pct / 100.0f, true);
             draw_bar_rounded(ren, bar_x, bar_y, bar_w, bar_h, vfrac, g_theme.bg, g_theme.accent);
         } else {
             volume_popup_until = 0;
+            bar_smooth(&s_vol_shown, &s_vol_t, volume_pct / 100.0f, false);
         }
 
         if (brightness_popup_until > 0 && SDL_GetTicks() < brightness_popup_until) {
@@ -9605,10 +9829,20 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
             float bar_w2 = px2 + pw2 - 16.0f - bar_x2;
             float bar_h2 = 10.0f;
             float bar_y2 = py2 + (ph2 - bar_h2) / 2.0f;
-            float bfrac = brightness_pct / 100.0f;
+            float bfrac = bar_smooth(&s_bri_shown, &s_bri_t, brightness_pct / 100.0f, true);
             draw_bar_rounded(ren, bar_x2, bar_y2, bar_w2, bar_h2, bfrac, g_theme.bg, g_theme.accent);
         } else {
             brightness_popup_until = 0;
+            bar_smooth(&s_bri_shown, &s_bri_t, brightness_pct / 100.0f, false);
+        }
+
+        if (s_toast_msg && SDL_GetTicks() < s_toast_until) {
+            int tw = 0, th = 0;
+            TTF_GetStringSize(f_ftr, s_toast_msg, 0, &tw, &th);
+            float pw = (float)tw + 40.0f, ph = 40.0f;
+            float px = (SCREEN_W - pw) / 2.0f, py = 385.0f;
+            draw_rounded_rect_filled(ren, px, py, pw, ph, ph / 2.0f, g_theme.row_bg);
+            draw_text(ren, f_ftr, s_toast_msg, g_theme.accent, px + 20.0f, py + (ph - (float)th) / 2.0f);
         }
 
         if (diag_pid > 0 || (diag_msg_until > 0 && SDL_GetTicks() < diag_msg_until)) {
@@ -9694,7 +9928,6 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
         if (menu_icon_tex[mi]) SDL_DestroyTexture(menu_icon_tex[mi]);
     if (wifi_icon_tex) SDL_DestroyTexture(wifi_icon_tex);
     if (bt_icon_tex) SDL_DestroyTexture(bt_icon_tex);
-    if (ssh_icon_tex) SDL_DestroyTexture(ssh_icon_tex);
     for (int bi = 0; bi < 5; bi++) {
         if (battery_icon_levels[bi]) SDL_DestroyTexture(battery_icon_levels[bi]);
     }

@@ -33,14 +33,14 @@ ARMIGA is a minimal Linux distribution based on **Buildroot** for the **Anbernic
 | GPU             | Mali-G31 MP2 (Panfrost)                         |
 | RAM             | 1 GB LPDDR4                                     |
 | WiFi/BT         | RTL8821CS (SDIO)                                |
-| Display         | 640×480                                         |
+| Display         | 640×480, 50/60/100/120 Hz (RG40XX H)            |
 | Storage         | MicroSD (mmcblk0)                               |
 
 ## Current status
 
 ### Working components
 
-- ✅ Boot (U-Boot 2027.01-rc2 + kernel 7.4.0-rc3-armiga + DTB); with the console off, plugging in USB-C only charges the battery (AXP717 charge-only boot, the system does not start)
+- ✅ Boot (U-Boot 2027.01-rc2 + kernel 7.4.0-armiga + DTB); with the console off, plugging in USB-C only charges the battery (AXP717 charge-only boot, the system does not start)
 - ✅ **A/B** partition scheme with automatic rollback (see below)
 - ✅ Rootfs on **SquashFS + zstd** (system/system_b, 300MB per slot, ro)
 - ✅ RTL8821CS WiFi (`wpa_supplicant` + `udhcpc`, config generated in `/tmp` — `/etc` is ro)
@@ -49,14 +49,14 @@ ARMIGA is a minimal Linux distribution based on **Buildroot** for the **Anbernic
 - ✅ GPU governor forced to `performance` (fixed 648MHz — `simple_ondemand` didn't scale well under real load)
 - ✅ ZRAM swap (512MB, LZ4, `swappiness=100`)
 - ✅ `amiga_data` partition (exFAT, auto-expands to 100% of the SD card on first boot)
-- ✅ Graphics stack: SDL3 3.4.20 (kmsdrm) + Mesa 26.3.1 (GBM + Panfrost, stripped `.so` in overlay)
+- ✅ Graphics stack: SDL3 3.4.20 (kmsdrm) + Mesa 26.3.3 (GBM + Panfrost, stripped `.so` in overlay)
 - ✅ Custom C/SDL3 launcher (`armiga-launcher`), bilingual **Spanish/English** interface (toggle `L1`, persistent)
 - ✅ Own gamepad driver (`armiga-joypad`, out-of-tree kernel module): analog sticks read through the analog multiplexer, D-pad as hat, debounced buttons, rumble
-- ✅ RetroArch 1.22.2-nightly (2242d04) + PUAE 2021 core (`puae2021_libretro.so`, 2.6.1 008d035)
+- ✅ RetroArch 1.22.2-nightly (2242d04) + PUAE 2021 core (`puae2021_libretro.so`, 2.6.1 7cb57ad)
 - ✅ OTA update system (GitHub Releases → download → SHA256 verification → flash inactive slot; the boot package that rides with the rootfs then aligns kernel, DTBs and U-Boot on first boot, all async without blocking the UI)
 - ✅ Automatic A/B rollback on boot failure (attempt counter + slot reversion)
-- ✅ Settings menu: wireless network, backup (create/restore/delete), analog stick RGB LEDs, timezone, screensaver, screen calibration (brightness and gamma), performance profiles (maximum/balanced/power saving), SSH, factory reset
-- ✅ Redesigned interface (rounded cards and capsules, monochrome Tabler Icons iconography, selectable color themes)
+- ✅ Settings menu: wireless network, Bluetooth, refresh rate, backup (create/restore/delete), analog stick RGB LEDs, timezone, screensaver, screen calibration (brightness and gamma), performance profiles (maximum/balanced/power saving), SSH, factory reset
+- ✅ Redesigned interface (rounded cards and capsules, monochrome Tabler Icons iconography, 12 selectable color themes that the launcher logo follows too)
 - ✅ Developer mode (terminal, btop, CPU temperature graph + throttling detection) accessible with `SELECT+START+L1` combo
 - ✅ ARexx scripts: kickstart checker (MD5 verification, color-coded pass/fail), disk/partition integrity check with verdict (OK/WARNING/CRITICAL); script output view supports line wrapping (no truncation) and continuous D-pad/stick hold-to-scroll
 - ✅ Global brightness shortcut (`MODE+DPAD`), USB-C charging indicator, real-time telemetry dashboard (CPU temp/load, RAM), reactive RGB LEDs (screen dimming, low battery — blinks red at 25% LED intensity when battery reaches 15%), UI navigation click sound (toggleable)
@@ -65,10 +65,11 @@ ARMIGA is a minimal Linux distribution based on **Buildroot** for the **Anbernic
 - ✅ Optional Samba share of `amiga_data` (`\\armiga`) — see `USER-GUIDE.md`
 - ✅ **Screenshots gallery** for RetroArch captures (taken in game with `MODE+L1`): browse, full screen view and delete
 - ✅ **System Diagnostics** screen (hardware, emulation engine versions, connectivity) with a diagnostic report
-- ✅ 12 selectable color themes in Settings; the launcher logo and interface follow the selected theme
 - ✅ Optional haptic feedback (vibration when going back and on power off) and click sound, toggled with `MODE+A`
 - ✅ Boot splash with progress bar; change the image by replacing `splash.png`
 - ✅ **Screen Calibration** (Settings): brightness plus a panel gamma adjustment (RG40XX H only), with a built-in test chart
+- ✅ **Refresh Rate** (Settings): 50, 60, 100 and 120 Hz on RG40XX H; choose 50 Hz for PAL games and 60 Hz for NTSC games (manual switch)
+- ✅ Suspend and resume with the power button
 
 ### Partitions (MBR, never GPT) — A/B scheme
 
@@ -90,8 +91,8 @@ On boot, `S02bootcheck` compares the active slot (read from `/proc/cmdline`) aga
 ```
 armiga-launcher / RetroArch (PUAE)
     └── SDL3 3.4.20 (backend: kmsdrm)
-        ├── libgbm.so.1.0.0 (Mesa 26.3.1)
-        │   └── dri_gbm.so → libgallium-26.3.1.so (Panfrost)
+        ├── libgbm.so.1.0.0 (Mesa 26.3.3)
+        │   └── dri_gbm.so → libgallium-26.3.3.so (Panfrost)
         ├── libEGL.so.1.0.0
         ├── libGLESv2.so.2.0.0
         └── libdrm
@@ -129,7 +130,6 @@ armiga/
 ├── package/
 │   ├── armiga-launcher/       # Custom launcher (C + SDL3)
 │   ├── armiga-splash/
-│   ├── btop/
 │   ├── fastfetch/
 │   ├── kmsdrm-test/
 │   ├── sdl-joystick-info/
@@ -162,9 +162,9 @@ Estimated time: 30-40 min (~1h+ if `configs/armiga_defconfig` is modified, which
 ### Local build
 
 ```
-wget https://buildroot.org/downloads/buildroot-2026.08.1.tar.xz
-tar xf buildroot-2026.08.1.tar.xz
-make BR2_EXTERNAL=$PWD -C buildroot-2026.08.1 O=$PWD/output armiga_defconfig
+wget https://buildroot.org/downloads/buildroot-2026.11.tar.xz
+tar xf buildroot-2026.11.tar.xz
+make BR2_EXTERNAL=$PWD -C buildroot-2026.11 O=$PWD/output armiga_defconfig
 make -C output -j$(nproc)
 ```
 
