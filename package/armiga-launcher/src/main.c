@@ -4573,6 +4573,135 @@ static void shots_delete_current(void)
 }
 
 /* Libera la textura (hay que llamarla antes de destruir el renderer). */
+/* ===== Borrado de un titulo del catalogo ===== */
+static char s_del_path[300] = ""; /* no vacio = pidiendo confirmacion */
+static char s_del_title[112] = "";
+static unsigned s_del_crc = 0;
+
+#define RA_CFG_DIR "/media/amiga_data/retroarch/config"
+
+/* Reescribe un fichero TSV quitando las lineas cuyo campo n (0..) sea k1 o k2 */
+static void del_tsv_lines(const char *file, int field, const char *k1, const char *k2)
+{
+    FILE *in = fopen(file, "r");
+    if (!in) return;
+    char tmp[400];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", file);
+    FILE *out = fopen(tmp, "w");
+    if (!out) { fclose(in); return; }
+    char line[600], copy[600];
+    while (fgets(line, sizeof(line), in)) {
+        safe_copy(copy, line, sizeof(copy));
+        copy[strcspn(copy, "\r\n")] = '\0';
+        char *p = copy;
+        for (int i = 0; i < field && p; i++) { p = strchr(p, '\t'); if (p) p++; }
+        if (p && (strcmp(p, k1) == 0 || strcmp(p, k2) == 0)) continue;
+        fputs(line, out);
+    }
+    bool ok = !ferror(in) && !ferror(out);
+    fclose(in);
+    if (fclose(out) != 0) ok = false;
+    if (ok) rename(tmp, file); else unlink(tmp);
+}
+
+/* Quita del historial de RetroArch (.lpl, JSON) las entradas de esa ruta */
+static void del_history_entry(const char *rom)
+{
+    static char buf[262144];
+    FILE *f = fopen(RETROARCH_HISTORY_PATH, "r");
+    if (!f) return;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    bool whole = feof(f) && !ferror(f);
+    fclose(f);
+    if (!whole) return;
+    buf[n] = '\0';
+    char needle[360];
+    snprintf(needle, sizeof(needle), "\"path\": \"%s\"", rom);
+    bool changed = false;
+    char *hit;
+    while ((hit = strstr(buf, needle)) != NULL) {
+        char *start = hit;
+        while (start > buf && strncmp(start, "\n    {", 6) != 0) start--;
+        char *end = strstr(hit, "\n    }");
+        if (start == buf || !end) break;
+        end += 6;
+        if (*end == ',') end++;
+        else if (start[-1] == ',') start--;
+        memmove(start, end, strlen(end) + 1);
+        changed = true;
+    }
+    if (!changed) return;
+    const char *tmp = RETROARCH_HISTORY_PATH ".tmp";
+    FILE *out = fopen(tmp, "w");
+    if (!out) return;
+    bool ok = fputs(buf, out) >= 0;
+    if (fclose(out) != 0) ok = false;
+    if (ok) rename(tmp, RETROARCH_HISTORY_PATH); else unlink(tmp);
+}
+
+/* Borra partidas y estados "<stem>.<ext>" de un directorio */
+static void del_saves(const char *dir, const char *stem)
+{
+    DIR *d = opendir(dir);
+    if (!d) return;
+    size_t l = strlen(stem);
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strncmp(de->d_name, stem, l) != 0) continue;
+        const char *e = de->d_name + l;
+        if (strncmp(e, ".state", 6) != 0 && strcmp(e, ".srm") != 0 && strcmp(e, ".sav") != 0 &&
+            strcmp(e, ".nvr") != 0 && strcmp(e, ".rtc") != 0) continue;
+        char p[600];
+        snprintf(p, sizeof(p), "%s/%s", dir, de->d_name);
+        unlink(p);
+    }
+    closedir(d);
+}
+
+/* Borra el fichero y todo su rastro. false si no se pudo borrar el .lha */
+static bool cat_delete_game(const char *rom, unsigned crc)
+{
+    if (strncmp(rom, CATALOG_WHD_DIR "/", strlen(CATALOG_WHD_DIR) + 1) != 0) return false;
+    if (s_dl_pid > 0 && s_dl_crc == crc) {
+        kill(s_dl_pid, SIGKILL);
+        waitpid(s_dl_pid, NULL, 0);
+        s_dl_pid = -1;
+        unlink(COVER_TMP);
+    }
+    if (unlink(rom) != 0) return false;
+
+    const char *bn = strrchr(rom, '/') + 1;
+    char stem[200], thumb[200], p[600], key[16];
+    safe_copy(stem, bn, sizeof(stem));
+    char *dot = strrchr(stem, '.');
+    if (dot) *dot = '\0';
+
+    snprintf(p, sizeof(p), COVER_DIR "/%08x.png", crc);  unlink(p);
+    snprintf(p, sizeof(p), COVER_DIR "/%08x.none", crc); unlink(p);
+    snprintf(p, sizeof(p), COVER_DIR "/custom/%s.png", stem); unlink(p);
+
+    safe_copy(thumb, stem, sizeof(thumb)); /* RetroArch cambia estos caracteres por _ */
+    for (char *q = thumb; *q; q++)
+        if (strchr("&*/:`<>?\\|", *q)) *q = '_';
+    static const char *const kinds[3] = { "Named_Snaps", "Named_Titles", "Named_Boxarts" };
+    for (int i = 0; i < 3; i++) {
+        snprintf(p, sizeof(p), RA_CFG_DIR "/thumbnails/Commodore - Amiga/%s/%s.png", kinds[i], thumb);
+        unlink(p);
+    }
+    snprintf(p, sizeof(p), RA_CFG_DIR "/playlists/logs/PUAE 2021/%s.lrtl", stem); unlink(p);
+    del_saves("/media/amiga_data/retroarch/saves", stem);
+    del_saves("/media/amiga_data/retroarch/saves/PUAE 2021", stem);
+    del_saves("/media/amiga_data/retroarch/states", stem);
+    del_saves("/media/amiga_data/retroarch/states/PUAE 2021", stem);
+
+    snprintf(key, sizeof(key), "%08x", crc);
+    del_tsv_lines(PLAYTIME_PATH, 1, key, rom);
+    del_tsv_lines(CATALOG_CACHE, 3, bn, bn);
+    del_history_entry(rom);
+    sync();
+    return true;
+}
+
 static void cover_release(void)
 {
     if (s_cover_tex) { SDL_DestroyTexture(s_cover_tex); s_cover_tex = NULL; }
@@ -5785,6 +5914,28 @@ int main(void)
             else if (state == STATE_GAME_LIST) {
                 int gn = g_games_n;
                 bool g_launch = false;
+                if (s_del_path[0]) {
+                    /* Confirmacion: [B] fisico borra, [A] cancela */
+                    if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN && ev.jbutton.button == BTN_SDL_A) {
+                        if (cat_delete_game(s_del_path, s_del_crc)) {
+                            if (has_last_game && strcmp(last_game_rom_path, s_del_path) == 0)
+                                has_last_game = false;
+                            catalog_load();
+                            cover_reset();
+                            if (games_selected > g_games_n - 1) games_selected = g_games_n - 1;
+                            if (games_selected < 0) games_selected = 0;
+                            toast(tr("Título borrado", "Title deleted"));
+                        } else {
+                            toast(tr("No se pudo borrar", "Could not delete"));
+                        }
+                        s_del_path[0] = '\0';
+                    } else if ((ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN && ev.jbutton.button == BTN_SDL_B) ||
+                               (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE)) {
+                        s_del_path[0] = '\0';
+                    }
+                    ev.type = SDL_EVENT_FIRST; /* el evento no llega al catalogo */
+                    gn = 0;
+                }
                 if (ev.type == SDL_EVENT_KEY_DOWN) {
                     if (ev.key.key == SDLK_UP && gn > 0) {
                         games_selected = (games_selected - 1 + gn) % gn;
@@ -5823,6 +5974,12 @@ int main(void)
                         play_ui_click();
                     } else if (ev.jbutton.button == BTN_SDL_A) {
                         g_launch = true;
+                    } else if (ev.jbutton.button == BTN_SDL_X && !games_scan_running &&
+                               games_selected >= 0 && games_selected < gn) {
+                        safe_copy(s_del_path, g_games[games_selected].path, sizeof(s_del_path));
+                        safe_copy(s_del_title, g_games[games_selected].title, sizeof(s_del_title));
+                        s_del_crc = g_games[games_selected].crc;
+                        play_ui_click();
                     }
                 }
                 if (ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
@@ -7963,9 +8120,31 @@ int main(void)
                           c3_y + (c3_h - (float)TTF_GetFontHeight(f_ttl)) / 2.0f);
             }
             draw_line(ren, mx, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
-            draw_footer(ren, f_ftr,
-                tr("[B] Lanzar  [DPAD] Navegar  [L1/R1] Pagina  [A] Volver",
-                   "[B] Launch  [DPAD] Navigate  [L1/R1] Page  [A] Back"), s_version);
+            if (s_del_path[0]) {
+                SDL_FRect shade = { 0.0f, 58.0f, (float)SCREEN_W, 376.0f };
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 170);
+                SDL_RenderFillRect(ren, &shade);
+                /* Ancho segun el texto mas largo; lineas centradas */
+                const char *l1 = tr("¿Borrar este título?", "Delete this title?");
+                const char *l3 = tr("Se borran el fichero, la carátula, las partidas y el tiempo jugado.",
+                                    "Deletes the file, cover art, saves and play time.");
+                int w1 = 0, w2 = 0, w3 = 0, th = 0;
+                TTF_GetStringSize(f_ftr, l1, 0, &w1, &th);
+                TTF_GetStringSize(f_ftr, s_del_title, 0, &w2, &th);
+                TTF_GetStringSize(f_ftr, l3, 0, &w3, &th);
+                float tw = (float)SDL_max(w1, SDL_max(w2, w3));
+                if (tw > 560.0f) tw = 560.0f;
+                float bw = tw + 40.0f, bx = (SCREEN_W - bw) / 2.0f;
+                float t2 = (float)w2 < tw ? (float)w2 : tw;
+                draw_rounded_rect_filled(ren, bx, 176.0f, bw, 128.0f, 12.0f, g_theme.row_bg);
+                draw_text(ren, f_ftr, l1, g_theme.accent, (SCREEN_W - (float)w1) / 2.0f, 194.0f);
+                draw_text_truncated(ren, f_ftr, s_del_title, g_theme.text_light, (SCREEN_W - t2) / 2.0f, 230.0f, tw);
+                draw_text(ren, f_ftr, l3, g_theme.text_light, (SCREEN_W - (float)w3) / 2.0f, 268.0f);
+            }
+            draw_footer(ren, f_ftr, s_del_path[0] ? tr("[B] Borrar  [A] Cancelar", "[B] Delete  [A] Cancel") :
+                tr("[B] Lanzar  [X] Borrar  [DPAD] Navegar  [L1/R1] Pagina  [A] Volver",
+                   "[B] Launch  [X] Delete  [DPAD] Navigate  [L1/R1] Page  [A] Back"), s_version);
 
         } else if (state == STATE_BLUETOOTH_CONFIG) {
             SDL_Color c_bt_card    = c_selbg;
