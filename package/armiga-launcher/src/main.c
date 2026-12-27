@@ -4573,6 +4573,8 @@ static void shots_delete_current(void)
 }
 
 /* Libera la textura (hay que llamarla antes de destruir el renderer). */
+static Uint64 s_letter_until = 0;
+
 /* ===== Borrado de un titulo del catalogo ===== */
 static char s_del_path[300] = ""; /* no vacio = pidiendo confirmacion */
 static char s_del_title[112] = "";
@@ -5956,10 +5958,10 @@ int main(void)
                         games_selected = (games_selected + 1) % gn;
                         play_ui_click();
                     } else if (ev.jhat.value == SDL_HAT_LEFT) {
-                        games_selected = cat_letter_jump(g_games, gn, games_selected, -1);
+                        games_selected = cat_letter_jump(g_games, gn, games_selected, -1); s_letter_until = SDL_GetTicks() + 700;
                         play_ui_click();
                     } else if (ev.jhat.value == SDL_HAT_RIGHT) {
-                        games_selected = cat_letter_jump(g_games, gn, games_selected, +1);
+                        games_selected = cat_letter_jump(g_games, gn, games_selected, +1); s_letter_until = SDL_GetTicks() + 700;
                         play_ui_click();
                     }
                 }
@@ -8120,6 +8122,26 @@ int main(void)
                           c3_y + (c3_h - (float)TTF_GetFontHeight(f_ttl)) / 2.0f);
             }
             draw_line(ren, mx, 438.0f, SCREEN_W - 20.0f, 438.0f, c_selbg);
+            /* Letra grande al saltar con izquierda/derecha */
+            if (SDL_GetTicks() < s_letter_until && games_selected >= 0 && games_selected < g_games_n) {
+                static TTF_Font *f_big = NULL;
+                if (!f_big) f_big = TTF_OpenFont(FONT_PATH_BOLD, 56.0f);
+                if (f_big) {
+                    int ch = (unsigned char)g_games[games_selected].title[0];
+                    char s[2] = { (char)(ch < 128 && SDL_isalpha(ch) ? SDL_toupper(ch) : '#'), '\0' };
+                    int w = 0, hh = 0;
+                    TTF_GetStringSize(f_big, s, 0, &w, &hh);
+                    draw_rounded_rect_filled(ren, (SCREEN_W - 96.0f) / 2.0f, 192.0f, 96.0f, 96.0f, 12.0f, g_theme.row_bg);
+                    /* Centrar la letra dibujada, no la caja de linea */
+                    float lx = (SCREEN_W - (float)w) / 2.0f, ly = 240.0f - (float)hh / 2.0f;
+                    int x0, x1, y0, y1, adv;
+                    if (TTF_GetGlyphMetrics(f_big, (Uint32)s[0], &x0, &x1, &y0, &y1, &adv)) {
+                        lx = SCREEN_W / 2.0f - (float)(x0 + x1) / 2.0f;
+                        ly = 240.0f - ((float)TTF_GetFontAscent(f_big) - (float)(y0 + y1) / 2.0f);
+                    }
+                    draw_text(ren, f_big, s, g_theme.accent, lx, ly);
+                }
+            }
             if (s_del_path[0]) {
                 SDL_FRect shade = { 0.0f, 58.0f, (float)SCREEN_W, 376.0f };
                 SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
