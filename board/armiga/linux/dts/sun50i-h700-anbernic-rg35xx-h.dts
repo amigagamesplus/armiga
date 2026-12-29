@@ -20,25 +20,6 @@
 		regulator-name = "vcc3v8-usb";
 	};
 
-	reg_vcc5v0_usb: regulator-vcc5v0-usb {
-		compatible = "regulator-fixed";
-		enable-active-high;
-		gpio = <&pio 8 7 GPIO_ACTIVE_HIGH>; /* PI7 */
-		regulator-min-microvolt = <5000000>;
-		regulator-max-microvolt = <5000000>;
-		regulator-name = "vcc5v0-usb";
-		vin-supply = <&reg_vcc3v8_usb>;
-	};
-
-	reg_vcc3v8_usb: regulator-vcc3v8-usb {
-		compatible = "regulator-fixed";
-		enable-active-high;
-		gpio = <&pio 4 5 GPIO_ACTIVE_HIGH>; /* PE5 */
-		regulator-min-microvolt = <3800000>;
-		regulator-max-microvolt = <3800000>;
-		regulator-name = "vcc3v8-usb";
-	};
-
 	reg_usb1_vbus: regulator-usb1-vbus {
 		compatible = "regulator-fixed";
 		enable-active-high;
@@ -52,6 +33,20 @@
 
 &joypad {
 	amux-count = <4>;
+
+	/* D-pad como hat (ABS_HAT0X/Y); gpios y codigos heredados de rg35xx-plus */
+	sw1 {
+		rocknix,dpad-hat = <1>;
+	};
+	sw2 {
+		rocknix,dpad-hat = <2>;
+	};
+	sw3 {
+		rocknix,dpad-hat = <3>;
+	};
+	sw4 {
+		rocknix,dpad-hat = <4>;
+	};
 };
 
 &ehci1 {
@@ -60,10 +55,6 @@
 
 &ohci1 {
 	status = "okay";
-};
-
-&usbphy {
-	usb1_vbus-supply = <&reg_vcc5v0_usb>;
 };
 
 &usbphy {
