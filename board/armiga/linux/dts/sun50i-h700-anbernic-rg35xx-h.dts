@@ -33,6 +33,9 @@
 
 &joypad {
 	amux-count = <4>;
+	/* Seleccion del mux activa en alto (si no, sticks cruzados) */
+	amux-a-gpios = <&pio 8 1 GPIO_ACTIVE_HIGH>;
+	amux-b-gpios = <&pio 8 2 GPIO_ACTIVE_HIGH>;
 
 	/* D-pad como hat (ABS_HAT0X/Y); gpios y codigos heredados de rg35xx-plus */
 	sw1 {
