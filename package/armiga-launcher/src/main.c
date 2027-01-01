@@ -5332,6 +5332,7 @@ int main(void)
     int gl_hold_dir = 0;    /* direccion en autorepetido (D-pad o stick) */
     Uint64 gl_hold_next = 0;
     Uint64 gl_hold_t0 = 0;  /* inicio de la autorepeticion, para acelerar */
+    int stick_x_prev = 0; /* idem eje X, solo se traduce en STATE_KEYBOARD */
     int stick_axis_prev = 0; /* debounce del eje Y del stick izq. traducido a HAT en pantallas fuera de STATE_MENU */
     ExecRequest exec_req = EXEC_NONE;
     int action   = ACTION_NONE;
@@ -5505,6 +5506,15 @@ int main(void)
                     ev.jhat.value = (zone == -1) ? SDL_HAT_UP : SDL_HAT_DOWN;
                 }
                 stick_axis_prev = zone;
+            }
+            if (ev.type == SDL_EVENT_JOYSTICK_AXIS_MOTION && ev.jaxis.axis == 0) {
+                int v = ev.jaxis.value;
+                int zone = (v < -16000) ? -1 : (v > 16000) ? 1 : 0;
+                if (state == STATE_KEYBOARD && zone != stick_x_prev && zone != 0) {
+                    ev.type = SDL_EVENT_JOYSTICK_HAT_MOTION;
+                    ev.jhat.value = (zone == -1) ? SDL_HAT_LEFT : SDL_HAT_RIGHT;
+                }
+                stick_x_prev = zone;
             }
 
             /* Atajo global: botones fisicos de volumen (gpio-keys-volume,
