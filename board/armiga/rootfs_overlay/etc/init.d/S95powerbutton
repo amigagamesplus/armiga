@@ -1,9 +1,12 @@
 #!/bin/sh
-# S95powerbutton — Suspender (s2idle) al pulsar el botón de encendido y reponer los LED al despertar
+# S95powerbutton — Suspender (s2idle) al pulsar el botón de encendido y reponer LED y gamma al despertar
 PIDFILE="/var/run/powerbutton.pid"
 LED_CONF="/media/amiga_data/led.conf"
 LED_DEV="/dev/ttyS2"
 LED_TMP="/tmp/led.payload"
+CFG="/media/amiga_data/armiga.cfg"
+PANEL_CMD="/sys/kernel/debug/panel-mipi/spi0.0/commands"
+GAMMA_TMP="/tmp/gamma.payload"
 IGNORE_UNTIL=0
 RETRY_PID=""
 
@@ -43,6 +46,21 @@ led_refresh() {
     rm -f "$LED_TMP"
 }
 
+# el panel vuelve al init del firmware al despertar: se reescribe la gamma guardada
+# (registros B7/D7 del banco 2; mismos bytes que panel_gamma_apply del launcher)
+gamma_refresh() {
+    grep -q "anbernic,rg40xx-panel" /proc/device-tree/spi/panel@0/compatible 2>/dev/null || return 0
+    off=$(sed -n 's/^GAMMA_OFFSET=\(-\{0,1\}[0-9][0-9]*\).*/\1/p' "$CFG" 2>/dev/null | tail -n 1)
+    [ -n "$off" ] && [ "$off" -ne 0 ] || return 0
+    [ -e "$PANEL_CMD" ] || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+    [ -e "$PANEL_CMD" ] || return 0
+    PL=""
+    for b in 2 255 48 2 255 82 2 255 2 2 183 $((66 + off)) 2 215 $((64 + off)) 2 255 48 2 255 82 2 255 0; do add "$b"; done
+    printf "$PL" > "$GAMMA_TMP"
+    cat "$GAMMA_TMP" > "$PANEL_CMD" 2>/dev/null
+    rm -f "$GAMMA_TMP"
+}
+
 # el controlador de LED pierde la alimentación al suspender y tarda unos segundos en
 # arrancar: se reenvía el payload cada segundo hasta que lo acepte
 led_retry() {
@@ -54,11 +72,33 @@ led_retry() {
     done
 }
 
+gamma_needed() {
+    grep -q "anbernic,rg40xx-panel" /proc/device-tree/spi/panel@0/compatible 2>/dev/null &&
+        grep -q '^GAMMA_OFFSET=-\{0,1\}[1-9]' "$CFG" 2>/dev/null
+}
+
 suspend_now() {
     [ -z "$RETRY_PID" ] || kill "$RETRY_PID" 2>/dev/null
+    # con gamma propia se suspende con el backlight a 0 y se enciende cuando
+    # el panel ya la tiene: así no se ve la gamma de fábrica al despertar
+    BL=""
+    if gamma_needed; then
+        for f in /sys/class/backlight/*/brightness; do BL_FILE="$f"; done
+        BL=$(cat "$BL_FILE" 2>/dev/null)
+        [ -z "$BL" ] || echo 0 > "$BL_FILE"
+    fi
     sync
     echo freeze > /sys/power/state
     led_refresh
+    if [ -n "$BL" ]; then
+        n=0
+        while [ "$n" -lt 12 ]; do
+            usleep 100000
+            gamma_refresh
+            n=$((n + 1))
+        done
+        echo "$BL" > "$BL_FILE"
+    fi
     led_retry &
     RETRY_PID=$!
     IGNORE_UNTIL=$(( $(date +%s) + 2 ))
