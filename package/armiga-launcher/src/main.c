@@ -5338,6 +5338,7 @@ int main(void)
     int action   = ACTION_NONE;
     if (s_return_to_catalog) {
         s_return_to_catalog = false;
+        s_letter_until = 0; /* SDL_Quit() reinicia los ticks */
         state = STATE_GAME_LIST;
         prev_state = state;
         games_selected = 0;
