@@ -5048,7 +5048,7 @@ int main(void)
     SDL_Window *win = SDL_CreateWindow("armiga",
         SCREEN_W, SCREEN_H, SDL_WINDOW_FULLSCREEN);
     if (!win) { TTF_Quit(); SDL_Quit(); return 1; }
-    g_cfg.refresh_hz = apply_refresh_hz(win, read_refresh_hz());
+    apply_refresh_hz(win, 120); /* el launcher va siempre a 120 Hz; REFRESH_HZ es para los juegos */
 
     SDL_Renderer *ren = SDL_CreateRenderer(win, NULL);
     if (!ren) { SDL_DestroyWindow(win); TTF_Quit(); SDL_Quit(); return 1; }
@@ -5761,7 +5761,7 @@ int main(void)
                             state = STATE_BLUETOOTH_CONFIG;
                             break;
                         case 10:
-                            refresh_hz = apply_refresh_hz(win, next_refresh_hz(win, refresh_hz));
+                            refresh_hz = next_refresh_hz(win, refresh_hz);
                             gamma_reapply_until = SDL_GetTicks() + 1500;
                             gamma_reapply_next = 0;
                             save_refresh_hz(refresh_hz);
@@ -7681,7 +7681,7 @@ int main(void)
                     pn_desc = tr("Activa o desactiva el Bluetooth.", "Enable or disable Bluetooth.");
                     break;
                 case 10:
-                    pn_desc = tr("Frecuencia de refresco de la pantalla.", "Screen refresh rate.");
+                    pn_desc = tr("Frecuencia de refresco para los juegos.", "Refresh rate used for games.");
                     break;
                 case 11:
                     pn_desc = tr("Restaura todos los ajustes. Se conservan ROMs, Kickstarts, partidas, copias y capturas.",
@@ -10027,6 +10027,7 @@ draw_text(ren, f_ftr, "WIFI", labelc, mx + 8.0f, wty);
                 struct timespec pt0;
                 clock_gettime(CLOCK_BOOTTIME, &pt0);
                 time_t pt_wall0 = time(NULL);
+                set_retroarch_refresh_rate(read_refresh_hz());
                 pid_t pid = fork();
                 if (pid == 0) {
                     /* hijo: RetroArch toma la pantalla/DRM.
